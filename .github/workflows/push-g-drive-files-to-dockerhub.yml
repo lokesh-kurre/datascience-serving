@@ -53,11 +53,11 @@ jobs:
                    gdown --folder -O /data "$FILE_ID"; \
                  else \
                    gdown -O /data "$FILE_ID"; \
-                 fi \
-              && tar -czf "/data-gdrive-$FILE_ID.tar.gz" -C /data . \
-              && rm -rf /data/*
+                 fi 
+              # && tar -czf "/data-gdrive-$FILE_ID.tar.gz" -C /data . \
+              # && rm -rf /data/*
 
-          CMD ["sh", "-c", "echo 'Model image ready.' && tar -tf \"/data-gdrive-${FILE_ID}.tar.gz\""]
+          CMD ["sh", "-c", "echo 'Model image ready.'"] # && tar -tf \"/data-gdrive-${FILE_ID}.tar.gz\""]
           EOF
 
       - name: Set up Docker Buildx
