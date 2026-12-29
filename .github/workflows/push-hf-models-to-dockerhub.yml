@@ -19,27 +19,23 @@ jobs:
     steps:
       - name: Create Dockerfile
         run: |
-          cat > Dockerfile <<'EOF'
+          cat > Dockerfile << 'EOF'
           # syntax=docker/dockerfile:1.7
-
           FROM python:3.10
-
+          
           ARG repo_id
           ARG model_tag
-
+          
           RUN pip install --no-cache-dir --progress-bar=off huggingface_hub
-
+          
           RUN --mount=type=secret,id=hf_token \
-              mkdir -p "/models/$model_tag" \
-              && HF_TOKEN="$(cat /run/secrets/hf_token)" \
-              && export HF_TOKEN \
+              HF_TOKEN="$(cat /run/secrets/hf_token)" \
               && hf download "$repo_id" --local-dir "/models/$model_tag" \
-              && tar -czf "/$model_tag.tar.gz" -C /models --exclude=".cache" "$model_tag" \
-              && rm -rf /models
-
+              && rm -rf "/models/$model_tag/.cache"
+          
           ENV MODEL_TAG=$model_tag
-
-          CMD ["sh", "-c", "echo 'Model image ready.' && tar -tf \"/${MODEL_TAG}.tar.gz\""]
+          
+          CMD ["sh", "-c", "echo 'Model image ready.' && ls -la \"/models/${MODEL_TAG}\""]
           EOF
 
       - name: Set Model Tag
