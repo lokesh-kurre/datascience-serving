@@ -22,7 +22,9 @@ RUN tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz
 ADD https://github.com/just-containers/s6-overlay/releases/download/${S6_VERSION}/s6-overlay-x86_64.tar.xz /tmp/s6-overlay-x86_64.tar.xz
 RUN tar -C / -Jxpf /tmp/s6-overlay-x86_64.tar.xz
 
-RUN python3 -m pip install --no-cache-dir \
+# Constrain to the base image's versions so pip never upgrades or downgrades them.
+RUN python3 -m pip list --format=freeze --exclude-editable > /tmp/constraints.txt \
+    && python3 -m pip install --no-cache-dir -c /tmp/constraints.txt \
     fastapi \
     pydantic \
     python-dotenv \
@@ -30,10 +32,10 @@ RUN python3 -m pip install --no-cache-dir \
     uvicorn[standard] \
     pillow \
     opencv-python-headless \
-    numpy==1.26.4 \
     prometheus-client \
     httpx \
-    orjson
+    orjson \
+    && rm /tmp/constraints.txt
 
 ENV PYTHONUNBUFFERED=1
 
