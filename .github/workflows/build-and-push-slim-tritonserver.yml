@@ -19,4 +19,7 @@ jobs:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           SOURCE_ACCESS_TOKEN: ${{ secrets.SOURCE_ACCESS_TOKEN }}
-        run: make push-triton2hub
+        run: |
+          echo "Disk capacity before building and pushing Triton images"
+          df -h
+          make push-triton2hub

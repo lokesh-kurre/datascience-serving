@@ -630,10 +630,21 @@ class ContainerServiceTests(unittest.TestCase):
                 self.assertLess(disk_command, disk_table)
                 self.assertLess(disk_table, grouping)
                 self.assertIn("Building model image", self.last_output)
-                self.assertIn("Command: docker buildx build --progress=plain", self.last_output)
-                self.assertTrue(all("--progress=plain" in item["args"] for item in builds))
+                self.assertIn("Command: docker buildx build", self.last_output)
+                self.assertTrue(all("--progress=plain" not in item["args"] for item in builds))
                 self.assertEqual(builds[0]["named_contexts"], builds[1]["named_contexts"])
         self.assertTrue((source / "weights.bin").is_file())
+
+    def test_workflows_check_disk_capacity_before_each_make_command(self) -> None:
+        workflows = REPOSITORY / ".github/workflows"
+        for workflow in workflows.glob("*.yml"):
+            lines = workflow.read_text().splitlines()
+            for index, line in enumerate(lines):
+                if "make " not in line:
+                    continue
+                with self.subTest(workflow=workflow.name, line=index + 1):
+                    self.assertGreater(index, 0)
+                    self.assertIn("df -h", lines[index - 1])
 
     def test_workspace_refresh_preserves_sources_and_rejects_unowned_paths(self) -> None:
         source = self.root / "offline"

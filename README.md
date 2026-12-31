@@ -114,8 +114,9 @@ generated paths are rejected.
 
 Each workspace retains `Dockerfile` for a combined image, or `Dockerfile.00`,
 `Dockerfile.01`, etc. for partitioned images. Builds print each Dockerfile and its
-selected manifests, use `--progress=plain`, and report included paths during copy
-steps. Docker may display cached steps without rerunning their copy logs.
+selected manifests and report included paths during copy steps. Docker may display
+cached steps without rerunning their copy logs. Workflows print disk capacity
+before each Make command.
 Operational steps print their purpose and quoted command before executing,
 including disk checks, downloads, grouping, Dockerfile generation, builds, and cleanup.
 Authentication commands and tokens are not printed.

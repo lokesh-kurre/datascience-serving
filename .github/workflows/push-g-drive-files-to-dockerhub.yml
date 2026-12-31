@@ -42,5 +42,9 @@ jobs:
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
         run: |
+          echo "Disk capacity before downloading the Google Drive files"
+          df -h
           make pull-gdrive2local
+          echo "Disk capacity before building and pushing the Google Drive image"
+          df -h
           make push-gdrive2hub

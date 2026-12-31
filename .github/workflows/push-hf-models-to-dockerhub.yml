@@ -41,5 +41,9 @@ jobs:
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
         run: |
+          echo "Disk capacity before downloading the Hugging Face model"
+          df -h
           make pull-hf2local
+          echo "Disk capacity before building and pushing the Hugging Face image"
+          df -h
           make push-hf2hub

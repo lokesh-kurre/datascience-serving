@@ -194,7 +194,7 @@ PY
             cat -- "$manifest_path"
         done
         run_step "Building model image $image" \
-            docker buildx build --progress=plain "${build_flags[@]}" "${layer_contexts[@]}" --tag "$image" \
+            docker buildx build "${build_flags[@]}" "${layer_contexts[@]}" --tag "$image" \
             --file "$dockerfile_path" "$context_dir"
         if [[ "${CLEANUP_LOCAL_FILES:-false}" == true ]]; then
             local -a cleanup_args=(

@@ -27,9 +27,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - HF, Drive, and offline image builds reuse locked, stable workspaces instead of
   random run directories, while protecting original sources during staging refresh.
 - Each image/partition retains its own Dockerfile, including after cleanup.
-  Builds print Dockerfiles and manifests, use plain progress, and log copied paths.
+  Builds print Dockerfiles and manifests and log copied paths.
 - Model-image operations label disk checks and other major commands with their
   purpose before execution, without logging authentication tokens.
+- GitHub workflows print `df -h` disk capacity before each Make command.
 - Model builds use metadata-only main contexts and separate named BuildKit
   contexts for selected layers, keeping model payloads out of the main context.
 - HF local downloads and image directories use the model basename:
