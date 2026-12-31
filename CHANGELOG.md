@@ -31,6 +31,7 @@
 
 ### Removed
 
+- The vLLM model-image build workflow.
 - The Google Drive workflow's optional filename input; single files use their
   Drive file ID as the filename.
 - The NGC-only sync workflow, replaced by the generic external image mirror.
