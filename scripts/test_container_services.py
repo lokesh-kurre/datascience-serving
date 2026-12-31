@@ -55,6 +55,8 @@ if tool == "git" and args[0] == "config":
     print("submodule.extern/tritonserver.path container-services/build-slim-tritonserver/extern/tritonserver")
 with Path(os.environ["TEST_LOG"]).open("a") as stream:
     stream.write(json.dumps(entry) + "\\n")
+if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_DOCKER_FAIL"):
+    sys.exit(7)
 """
 
 COMPOSE_STUB = """import json
@@ -122,6 +124,7 @@ class ContainerServiceTests(unittest.TestCase):
             "GDRIVE_FILE_ID", "GDRIVE_FILE_NAME", "GDRIVE_IS_FOLDER", "GDRIVE_OUTPUT_IMAGE",
             "HF_OUTPUT_IMAGE", "TRITON_SRC", "TRITON_FULL_IMAGE", "TRITON_MIN_IMAGE",
             "DOCKERFILE_DIR",
+            "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL",
         ):
             self.environment.pop(name, None)
 
@@ -173,7 +176,8 @@ class ContainerServiceTests(unittest.TestCase):
             with self.subTest(folder=folder):
                 entries = self.run_make(
                     "gdrive2hub", "GDRIVE_FILE_ID=drive-id",
-                    f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin", "PUSH=false",
+                    f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin",
+                    "PUSH=false", "CLEANUP_LOCAL_FILES=true",
                 )
                 build = next(
                     item for item in entries
@@ -193,7 +197,9 @@ class ContainerServiceTests(unittest.TestCase):
                 self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
 
     def test_hf_packaging_and_download_only_alias(self) -> None:
-        entries = self.run_make("hf2hub", "REPO_ID=owner/model", "PUSH=false")
+        entries = self.run_make(
+            "hf2hub", "REPO_ID=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
+        )
         build = next(
             item for item in entries
             if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
@@ -206,6 +212,22 @@ class ContainerServiceTests(unittest.TestCase):
         entries = self.run_make("pull-hf2local", "REPO_ID=owner/model")
         self.assertEqual([item["tool"] for item in entries], ["hf"])
         self.assertTrue((self.root / "build/hf/owner/model/weights.bin").is_file())
+
+    def test_local_defaults_retain_downloads_and_manifests(self) -> None:
+        self.run_make("hf2hub", "REPO_ID=owner/model", "PUSH=false")
+        run = next((self.root / "build/hf").glob("run.*"))
+        self.assertTrue((run / "model/weights.bin").exists())
+        self.assertTrue((run / "context/layer-00.txt").exists())
+
+    def test_failed_build_retains_files_even_when_cleanup_enabled(self) -> None:
+        self.environment["TEST_DOCKER_FAIL"] = "1"
+        self.run_make(
+            "hf2hub", "REPO_ID=owner/model", "PUSH=false",
+            "CLEANUP_LOCAL_FILES=true", success=False,
+        )
+        run = next((self.root / "build/hf").glob("run.*"))
+        self.assertTrue((run / "model/weights.bin").exists())
+        self.assertTrue((run / "context/layer-00.txt").exists())
 
     def test_triton_alias_uses_moved_source_and_shared_build_directory(self) -> None:
         entries = self.run_make("triton2hub", "TRITON_TAG=24.05", "ENABLE_GPU=OFF")

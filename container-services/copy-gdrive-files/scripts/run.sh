@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)/scripts/con
 require_command "$PYTHON"
 require_command docker
 require_command gdown
+validate_local_cleanup
 
 GDRIVE_FILE_ID="${GDRIVE_FILE_ID:-}"
 GDRIVE_FILE_NAME="${GDRIVE_FILE_NAME:-$GDRIVE_FILE_ID}"
@@ -24,7 +25,8 @@ WORK_DIR="${WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/gdrive}"
 [[ "$WORK_DIR" == /* ]] || WORK_DIR="$ROOT_DIR/$WORK_DIR"
 mkdir -p -- "$WORK_DIR"
 run_dir="$(mktemp -d "$WORK_DIR/run.XXXXXX")"
-trap 'rm -rf -- "$run_dir"' EXIT
+completed=false
+trap 'if [[ "${CLEANUP_LOCAL_FILES:-false}" == true && "$completed" == true ]]; then rm -rf -- "$run_dir"; fi' EXIT
 source_dir="$run_dir/model"
 mkdir -p -- "$source_dir"
 df -h "$WORK_DIR" "$ROOT_DIR"
@@ -35,3 +37,4 @@ else
 fi
 df -h "$WORK_DIR" "$ROOT_DIR"
 build_layered_image "$source_dir" "$run_dir/context" /data "$output_image" gdrive
+completed=true

@@ -13,13 +13,14 @@ WORK_DIR ?= $(BUILD_DIR)/hf
 HF_LOCAL_DIR ?= $(BUILD_DIR)/hf/$(REPO_ID)
 PYTHON ?= python3
 PUSH ?= true
+CLEANUP_LOCAL_FILES ?= false
 
 .EXPORT_ALL_VARIABLES:
 
 .PHONY: help run pull-local
 help:
 	@echo "make hf2hub REPO_ID=google-bert/bert-base-uncased"
-	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE WORK_DIR PUSH=false"
+	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
 	@echo "Download only: make pull-hf2local REPO_ID=owner/model HF_LOCAL_DIR=/path/to/files"
 
 run:

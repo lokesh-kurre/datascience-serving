@@ -44,4 +44,5 @@ jobs:
           GDRIVE_IS_FOLDER: ${{ inputs.is_folder }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          CLEANUP_LOCAL_FILES: "true"
         run: make gdrive2hub

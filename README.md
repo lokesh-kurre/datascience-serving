@@ -75,8 +75,14 @@ BACKENDS=python dali onnxruntime tensorrt
 Use `?=` instead of `=` inside `.env` if existing environment variables should win.
 Escape literal `$` as `$$` in Make assignments. `.env` is ignored by Git.
 `BUILD_DIR` defaults to the root `build/` directory, which is also ignored.
-Model-image runs use temporary directories beneath `build/gdrive` and `build/hf`,
-cleaned up after the build. `pull-hf2local` retains files under
+Model-image runs use directories beneath `build/gdrive` and `build/hf`.
+`CLEANUP_LOCAL_FILES=false` retains downloaded files, manifests, and staging by
+default for local runs. Set it to `true` to delete files listed in successfully
+built images and their hard-linked staged copies. Actions enables this cleanup.
+Cleanup occurs only after the image has finished building (and pushing when
+`PUSH=true`): deleting files while BuildKit is copying/snapshotting the context
+would be unsafe. Failed builds retain their local files. Unlisted files and
+replacement source files are never deleted. `pull-hf2local` retains files under
 `build/hf/<model-ID>`; override that location with `HF_LOCAL_DIR`.
 Intermediate manifests and generated Dockerfiles are staged at
 `build/gdrive/run.<id>/context/` or `build/hf/run.<id>/context/`, including

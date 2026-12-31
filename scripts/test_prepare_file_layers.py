@@ -5,6 +5,7 @@ import unittest
 
 from prepare_file_layers import LAYER_BYTES, prepare_layers
 from create_layered_dockerfile import create_dockerfile
+from cleanup_file_layers import cleanup_layers
 
 
 class PrepareLayersTests(unittest.TestCase):
@@ -148,6 +149,42 @@ class CreateDockerfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "No prepared layer"):
                 create_dockerfile(context, "/data")
             self.assertFalse((context / "Dockerfile").exists())
+
+
+class CleanupLayerTests(unittest.TestCase):
+    def test_cleanup_removes_only_built_sources_and_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            (source / "nested").mkdir(parents=True)
+            (source / "nested/a.bin").write_bytes(b"a" * 6)
+            (source / "b.bin").write_bytes(b"b" * 6)
+            context = root / "context"
+            prepare_layers(source, context, layer_bytes=10)
+            (source / "not-in-image.txt").write_text("retain")
+            self.assertEqual(cleanup_layers(source, context), 2)
+            self.assertEqual(
+                [path.name for path in source.iterdir()], ["not-in-image.txt"]
+            )
+            self.assertEqual(list(context.glob("layer-*.txt")), [])
+            self.assertEqual(list((context / "layers").iterdir()), [])
+
+    def test_replaced_source_blocks_cleanup_before_any_deletion(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            (source / "a.bin").write_bytes(b"a" * 6)
+            (source / "b.bin").write_bytes(b"b" * 6)
+            context = root / "context"
+            prepare_layers(source, context, layer_bytes=10)
+            (source / "a.bin").unlink()
+            (source / "a.bin").write_bytes(b"replacement")
+            with self.assertRaisesRegex(ValueError, "Source changed"):
+                cleanup_layers(source, context)
+            self.assertEqual((source / "a.bin").read_bytes(), b"replacement")
+            self.assertTrue((source / "b.bin").exists())
+            self.assertEqual(len(list(context.glob("layer-*.txt"))), 2)
 
 
 if __name__ == "__main__":

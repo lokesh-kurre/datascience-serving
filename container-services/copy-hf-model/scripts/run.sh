@@ -4,6 +4,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)/scripts/container-common.sh"
 require_command "$PYTHON"
 require_command hf
+validate_local_cleanup
 
 operation="${1:-run}"
 [[ $# -le 1 ]] || fail "Expected at most one operation."
@@ -31,7 +32,8 @@ WORK_DIR="${WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/hf}"
 [[ "$WORK_DIR" == /* ]] || WORK_DIR="$ROOT_DIR/$WORK_DIR"
 mkdir -p -- "$WORK_DIR"
 run_dir="$(mktemp -d "$WORK_DIR/run.XXXXXX")"
-trap 'rm -rf -- "$run_dir"' EXIT
+completed=false
+trap 'if [[ "${CLEANUP_LOCAL_FILES:-false}" == true && "$completed" == true ]]; then rm -rf -- "$run_dir"; fi' EXIT
 source_dir="$run_dir/model"
 export HF_XET_CACHE="$run_dir/xet-cache"
 df -h "$WORK_DIR" "$ROOT_DIR"
@@ -47,3 +49,4 @@ if cache.exists():
 PY
 df -h "$WORK_DIR" "$ROOT_DIR"
 build_layered_image "$source_dir" "$run_dir/context" "/hf_hub/$REPO_ID" "$output_image"
+completed=true

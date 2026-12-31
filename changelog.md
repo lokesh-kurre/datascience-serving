@@ -10,6 +10,9 @@
   `pull-hf2local`.
 - Reusable intermediate file layers capped at 20 GB of payload data, JSON-lines
   layer manifests, and generated bind-mounted Dockerfile copy steps.
+- `CLEANUP_LOCAL_FILES` control: retain local copies by default and remove only
+  successfully built/pushed source files, staged data, and layer manifests when
+  enabled. GitHub Actions enables cleanup; failed builds retain their inputs.
 
 ### Changed
 

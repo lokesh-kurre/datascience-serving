@@ -13,6 +13,13 @@ export BUILD_DIR TMPDIR PYTHONPYCACHEPREFIX
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 require_command() { command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"; }
 
+validate_local_cleanup() {
+    case "${CLEANUP_LOCAL_FILES:-false}" in
+        true|false) ;;
+        *) fail "CLEANUP_LOCAL_FILES must be true or false." ;;
+    esac
+}
+
 login_dockerhub() {
     if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
         [[ -n "${DOCKERHUB_USERNAME:-}" ]] || fail "DOCKERHUB_USERNAME is required."
@@ -24,6 +31,7 @@ login_dockerhub() {
 build_layered_image() {
     local source_dir="$1" context_dir="$2" destination_dir="$3" output_image="$4"
     local metadata="${5:-}"
+    validate_local_cleanup
     local -a build_flags=()
     case "${PUSH:-true}" in
         true) login_dockerhub; build_flags+=(--push) ;;
@@ -51,6 +59,10 @@ PY
     df -h "$source_dir" "$ROOT_DIR"
     docker buildx build "${build_flags[@]}" --tag "$output_image" \
         --file "$context_dir/Dockerfile" "$context_dir"
+    if [[ "${CLEANUP_LOCAL_FILES:-false}" == true ]]; then
+        "$PYTHON" "$ROOT_DIR/scripts/cleanup_file_layers.py" \
+            --source-dir "$source_dir" --context-dir "$context_dir"
+    fi
     printf 'Image: %s\nData directory: %s\n' "$output_image" "$destination_dir"
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         printf '### Model Image\n- Image: `%s`\n- Data directory: `%s`\n' \
