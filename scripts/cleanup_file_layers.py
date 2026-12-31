@@ -4,15 +4,20 @@ import os
 from pathlib import Path
 import shutil
 
+from create_layered_dockerfile import select_manifests
 
-def cleanup_layers(source_dir: Path, context_dir: Path) -> int:
+
+def cleanup_layers(
+    source_dir: Path,
+    context_dir: Path,
+    first_layer: int = 0,
+    layer_count: int | None = None,
+) -> int:
     source_dir = source_dir.resolve(strict=True)
     context_dir = context_dir.resolve(strict=True)
     if source_dir == context_dir or source_dir in context_dir.parents:
         raise ValueError("Layer context must be outside the source directory")
-    manifests = sorted(context_dir.glob("layer-*.txt"))
-    if not manifests:
-        raise ValueError("No layer manifests found for cleanup")
+    manifests = select_manifests(context_dir, first_layer, layer_count)
     files: list[Path] = []
     directories: set[Path] = set()
     layers: list[Path] = []
@@ -60,8 +65,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Remove successfully built local layers.")
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--context-dir", type=Path, required=True)
+    parser.add_argument("--first-layer", type=int, default=0)
+    parser.add_argument("--layer-count", type=int)
     args = parser.parse_args()
-    count = cleanup_layers(args.source_dir, args.context_dir)
+    count = cleanup_layers(
+        args.source_dir, args.context_dir, args.first_layer, args.layer_count
+    )
     print(f"Removed {count} local source files and their staged layer copies.")
 
 

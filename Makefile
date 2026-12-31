@@ -10,6 +10,7 @@ PYTHON ?= python3
 .PHONY: help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper
 .PHONY: copy-external-image copy-gdrive-files copy-hf-model build-slim-tritonserver clean test
 .PHONY: hf2hub external2hub gdrive2hub triton2hub pull-hf2local
+.PHONY: local2hub
 
 help:
 	@echo "Usage: make <target> [VARIABLE=value ...]"
@@ -17,6 +18,7 @@ help:
 	@echo "  gdrive2hub               Package Google Drive files in /data"
 	@echo "  hf2hub                   Package Hugging Face models in /hf_hub/<model-ID>"
 	@echo "  pull-hf2local             Download Hugging Face files only (HF_LOCAL_DIR)"
+	@echo "  local2hub                Package offline files; optionally partition images"
 	@echo "  triton2hub               Update Triton, build and push minimal + wrapper images"
 	@echo "  info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper"
 	@echo "                           Existing standalone Triton build operations"
@@ -38,6 +40,9 @@ hf2hub copy-hf-model:
 
 pull-hf2local:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-hf-model" pull-local
+
+local2hub:
+	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-local-files" run
 
 triton2hub build-slim-tritonserver:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/build-slim-tritonserver" build-and-push

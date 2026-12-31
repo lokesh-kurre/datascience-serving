@@ -25,6 +25,9 @@ Template workspace for building and packaging Triton Inference Server images wit
 │   ├── copy-hf-model/
 │   │   ├── Makefile
 │   │   └── scripts/run.sh
+│   ├── copy-local-files/
+│   │   ├── Makefile
+│   │   └── scripts/run.sh
 │   └── build-slim-tritonserver/
 │       ├── Makefile
 │       ├── scripts/run.sh
@@ -33,6 +36,7 @@ Template workspace for building and packaging Triton Inference Server images wit
 ├── build/
 │   ├── gdrive/                ← temporary Google Drive downloads and layers
 │   ├── hf/                    ← temporary HF downloads; persistent download-only output
+│   ├── local/                 ← offline-source image staging
 │   ├── tmp/                   ← temporary files from helper programs
 │   └── docker/Dockerfile.compose
 └── .github/workflows/         ← invokes the same root Make targets
@@ -57,6 +61,7 @@ make gdrive2hub GDRIVE_FILE_ID=<id> GDRIVE_IS_FOLDER=true
 make hf2hub REPO_ID=google-bert/bert-base-uncased
 make pull-hf2local REPO_ID=google-bert/bert-base-uncased
 make triton2hub TRITON_TAG=24.05
+make local2hub SOURCE_DIR=/path/to/models OUTPUT_IMAGE=username/test:model-A
 ```
 
 All Makefiles optionally include the **root** `.env`, use `?=` defaults, and export
@@ -109,6 +114,60 @@ make test
 The descriptive aliases `copy-external-image`, `copy-gdrive-files`, `copy-hf-model`,
 and `build-slim-tritonserver` remain available. The old NGC-only sync workflow is
 replaced by `external2hub SOURCE_IMAGE=nvcr.io/nvidia/<image>:<version>`.
+
+## Offline Files and Partitioned Model Images
+
+`local2hub` packages an existing `SOURCE_DIR` without downloading anything.
+`OUTPUT_IMAGE` is required, and `DESTINATION_DIR` defaults to `/data` (use
+`/hf_hub/<model-ID>` to expose `HF_MODEL`). Relative source paths are resolved from
+the repository root. Staging uses hard links, so the source
+and build directory must be on the same filesystem.
+
+Partitioning defaults to **off**. Enable it locally with:
+
+```bash
+make local2hub SOURCE_DIR=/path/to/models OUTPUT_IMAGE=username/test:model-A \
+  PARTITION_IMAGES=true LAYERS_PER_IMAGE=3 LAYER_BYTES=20000000000
+```
+
+`LAYER_BYTES` limits file-data bytes in each model layer; individual files are not
+split. `LAYERS_PER_IMAGE` counts only model-data layers, not base-image layers.
+With 150 GB of appropriately sharded files, 20 GB layers and three layers per
+image, the output is:
+
+- `username/test:model-A.00`: three layers, up to 60 GB.
+- `username/test:model-A.01`: three layers, up to 60 GB.
+- `username/test:model-A.02`: the remaining two layers, about 30 GB.
+
+The exact number and fill depend on file sizes. All images use the same standard
+destination folder, but each contains only its assigned files; all parts are
+needed for the full dataset. The build context includes only the selected part's
+manifests and staged directories.
+
+`PUSH=true` (default) pushes every image in order. Use `PUSH=false` to load images
+locally. `CLEANUP_LOCAL_FILES=true` removes each successfully built/pushed part's
+source files, staged copies, and `layer-XX.txt` files before building the next
+part. Cleanup cannot safely happen during individual BuildKit `RUN` steps.
+If a later part fails, earlier completed parts remain built/pushed and cleaned;
+the failed and remaining parts retain their source files. Automatic resume is
+not implemented: retain sources with the default cleanup setting when planning
+to rerun the complete image sequence.
+
+These controls also work with `hf2hub` and `gdrive2hub`, but Actions explicitly
+sets `PARTITION_IMAGES=false`: online jobs still need to download everything
+before grouping. The workflow enables local-file cleanup after successful export.
+
+For example, extract all offline parts into one local folder for deployment:
+
+```bash
+set -e
+mkdir -p models
+for part in 00 01 02; do
+  container="$(docker create "username/test:model-A.$part")"
+  docker cp "${container}:/data/." ./models/
+  docker rm "$container"
+done
+```
 
 ## Build Minimal Triton Image
 

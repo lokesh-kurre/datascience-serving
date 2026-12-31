@@ -13,12 +13,14 @@ SERVICES = (
     "copy-gdrive-files",
     "copy-hf-model",
     "build-slim-tritonserver",
+    "copy-local-files",
 )
 
 TOOL_STUB = """#!/usr/bin/env python3
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 tool = Path(sys.argv[0]).name
@@ -29,10 +31,15 @@ if tool == "docker" and args[0] == "login":
 if tool == "docker" and args[:2] == ["buildx", "build"]:
     context = Path(args[-1])
     entry["dockerfile"] = (context / "Dockerfile").read_text()
-    entry["manifest_paths"] = [str(path) for path in sorted(context.glob("layer-*.txt"))]
+    entry["dockerignore"] = (context / ".dockerignore").read_text()
+    manifests = [
+        context / name
+        for name in re.findall(r"source=(layer-[0-9]+\\.txt),target=/layer.txt", entry["dockerfile"])
+    ]
+    entry["manifest_paths"] = [str(path) for path in manifests]
     entry["paths"] = [
         json.loads(line)
-        for manifest in sorted(context.glob("layer-*.txt"))
+        for manifest in manifests
         for line in manifest.read_text().splitlines()
     ]
 if tool == "gdown":
@@ -57,6 +64,10 @@ with Path(os.environ["TEST_LOG"]).open("a") as stream:
     stream.write(json.dumps(entry) + "\\n")
 if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_DOCKER_FAIL"):
     sys.exit(7)
+if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_FAIL_TAG_SUFFIX"):
+    tag = args[args.index("--tag") + 1]
+    if tag.endswith(os.environ["TEST_FAIL_TAG_SUFFIX"]):
+        sys.exit(7)
 """
 
 COMPOSE_STUB = """import json
@@ -125,6 +136,8 @@ class ContainerServiceTests(unittest.TestCase):
             "HF_OUTPUT_IMAGE", "TRITON_SRC", "TRITON_FULL_IMAGE", "TRITON_MIN_IMAGE",
             "DOCKERFILE_DIR",
             "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL",
+            "SOURCE_DIR", "DESTINATION_DIR", "PARTITION_IMAGES", "LAYERS_PER_IMAGE",
+            "LAYER_BYTES", "TEST_FAIL_TAG_SUFFIX",
         ):
             self.environment.pop(name, None)
 
@@ -248,6 +261,72 @@ class ContainerServiceTests(unittest.TestCase):
             if item["tool"] == "git" and "submodule" in item["args"]
         )
         self.assertEqual(update["args"][-1], "container-services/build-slim-tritonserver/extern/tritonserver")
+
+    def test_150_gb_offline_source_partitions_into_three_pushed_images(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        for index in range(8):
+            with (source / f"shard-{index}.bin").open("wb") as stream:
+                stream.truncate(20_000_000_000 if index < 7 else 10_000_000_000)
+        entries = self.run_make(
+            "local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
+            "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
+        )
+        builds = [
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+        ]
+        self.assertEqual(
+            [item["args"][item["args"].index("--tag") + 1] for item in builds],
+            [f"envuser/test:model-A.{part:02d}" for part in range(3)],
+        )
+        self.assertEqual([len(item["paths"]) for item in builds], [3, 3, 2])
+        self.assertEqual(
+            sorted(name for item in builds for name in item["paths"]),
+            [f"shard-{index}.bin" for index in range(8)],
+        )
+        self.assertTrue(all("--push" in item["args"] for item in builds))
+        self.assertNotIn("!layer-00.txt", builds[1]["dockerignore"])
+        self.assertTrue((source / "shard-0.bin").exists())
+        self.assertFalse(any(item["tool"] in ("gdown", "hf") for item in entries))
+
+    def test_offline_default_is_one_image_without_source_deletion(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        entries = self.run_make(
+            "local2hub", "SOURCE_DIR=offline", "OUTPUT_IMAGE=envuser/test:model-A",
+            "PUSH=false",
+        )
+        builds = [
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+        ]
+        self.assertEqual(len(builds), 1)
+        self.assertIn("envuser/test:model-A", builds[0]["args"])
+        self.assertIn("--load", builds[0]["args"])
+        self.assertTrue((source / "weights.bin").exists())
+
+    def test_partition_failure_deletes_only_completed_image_sources(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        for index in range(8):
+            (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
+        self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
+        self.run_make(
+            "local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
+            "PUSH=false", "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
+            "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
+        )
+        self.assertEqual(
+            sorted(path.name for path in source.iterdir()),
+            [f"shard-{index}.bin" for index in range(3, 8)],
+        )
+        run = next((self.root / "build/local").glob("run.*"))
+        self.assertEqual(
+            sorted(path.name for path in (run / "context").glob("layer-*.txt")),
+            [f"layer-{index:02d}.txt" for index in range(3, 8)],
+        )
 
 
 if __name__ == "__main__":

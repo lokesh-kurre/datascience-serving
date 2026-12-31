@@ -13,6 +13,11 @@
 - `CLEANUP_LOCAL_FILES` control: retain local copies by default and remove only
   successfully built/pushed source files, staged data, and layer manifests when
   enabled. GitHub Actions enables cleanup; failed builds retain their inputs.
+- Offline `local2hub` packaging with explicit source, image, and destination.
+- Optional `PARTITION_IMAGES`, `LAYERS_PER_IMAGE`, and `LAYER_BYTES` controls to
+  produce sequenced image tags (`.00`, `.01`, ...) from consecutive model layers.
+- Per-image pushing and cleanup, with filtered build contexts containing only the
+  selected layers. Actions explicitly disables image partitioning.
 
 ### Changed
 

@@ -3,7 +3,38 @@ import json
 from pathlib import Path, PurePosixPath
 
 
-def create_dockerfile(context_dir: Path, destination_dir: str) -> None:
+def select_manifests(
+    context_dir: Path, first_layer: int = 0, layer_count: int | None = None
+) -> list[Path]:
+    if first_layer < 0 or (layer_count is not None and layer_count <= 0):
+        raise ValueError("Layer range must have a nonnegative start and positive count")
+    manifests = sorted(
+        (
+            path for path in context_dir.glob("layer-*.txt")
+            if int(path.stem.removeprefix("layer-")) >= first_layer
+        ),
+        key=lambda path: int(path.stem.removeprefix("layer-")),
+    )
+    if layer_count is not None:
+        manifests = manifests[:layer_count]
+        if len(manifests) != layer_count:
+            raise ValueError("Requested layer range exceeds the prepared layers")
+    if not manifests:
+        raise ValueError("No prepared layer manifests found")
+    for index, manifest in enumerate(manifests, first_layer):
+        if manifest.name != f"layer-{index:02d}.txt":
+            raise ValueError("Selected layer manifests must be contiguous")
+        if not (context_dir / f"layers/{index:04d}").is_dir():
+            raise ValueError(f"Missing prepared layer directory: layers/{index:04d}")
+    return manifests
+
+
+def create_dockerfile(
+    context_dir: Path,
+    destination_dir: str,
+    first_layer: int = 0,
+    layer_count: int | None = None,
+) -> None:
     destination = PurePosixPath(destination_dir)
     if (
         not destination.is_absolute()
@@ -12,12 +43,7 @@ def create_dockerfile(context_dir: Path, destination_dir: str) -> None:
         or any(ord(character) < 32 for character in destination_dir)
     ):
         raise ValueError("Destination must be an absolute non-root directory")
-    manifests = sorted(
-        context_dir.glob("layer-*.txt"),
-        key=lambda path: int(path.stem.removeprefix("layer-")),
-    )
-    if not manifests:
-        raise ValueError("No prepared layer manifests found")
+    manifests = select_manifests(context_dir, first_layer, layer_count)
     dockerfile = [
         "# syntax=docker/dockerfile:1.7",
         "FROM python:3.10",
@@ -29,12 +55,12 @@ def create_dockerfile(context_dir: Path, destination_dir: str) -> None:
             raise ValueError("An hf_hub destination must include a model identifier")
         hf_model = "/".join(model_parts)
         dockerfile.append("ENV HF_MODEL=" + json.dumps(hf_model).replace("$", "\\$"))
-    for index, manifest in enumerate(manifests):
+    ignore_patterns = ["*", "!layers/"]
+    for index, manifest in enumerate(manifests, first_layer):
         layer_name = f"layers/{index:04d}"
-        if manifest.name != f"layer-{index:02d}.txt":
-            raise ValueError("Layer manifests must be numbered contiguously from zero")
-        if not (context_dir / layer_name).is_dir():
-            raise ValueError(f"Missing prepared layer directory: {layer_name}")
+        ignore_patterns.extend(
+            [f"!{manifest.name}", f"!{layer_name}/", f"!{layer_name}/**"]
+        )
         dockerfile.append(
             f"RUN --mount=type=bind,source={layer_name},target=/layer "
             f"--mount=type=bind,source={manifest.name},target=/layer.txt "
@@ -61,15 +87,19 @@ def create_dockerfile(context_dir: Path, destination_dir: str) -> None:
         '&& ls -la \\"${MODEL_DIR}\\""]'
     )
     (context_dir / "Dockerfile").write_text("\n".join(dockerfile) + "\n")
-    (context_dir / ".dockerignore").write_text("Dockerfile\n.dockerignore\n")
+    (context_dir / ".dockerignore").write_text("\n".join(ignore_patterns) + "\n")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Create an image from prepared layers.")
     parser.add_argument("--context-dir", type=Path, required=True)
     parser.add_argument("--destination-dir", required=True)
+    parser.add_argument("--first-layer", type=int, default=0)
+    parser.add_argument("--layer-count", type=int)
     args = parser.parse_args()
-    create_dockerfile(args.context_dir, args.destination_dir)
+    create_dockerfile(
+        args.context_dir, args.destination_dir, args.first_layer, args.layer_count
+    )
 
 
 if __name__ == "__main__":

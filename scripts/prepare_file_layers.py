@@ -88,12 +88,13 @@ def prepare_layers(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Prepare intermediate file layers with at most 20 GB of file data."
+        description="Prepare intermediate file layers (20 GB of file data per layer by default)."
     )
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--context-dir", type=Path, required=True)
+    parser.add_argument("--layer-bytes", type=int, default=LAYER_BYTES)
     args = parser.parse_args()
-    prepare_layers(args.source_dir, args.context_dir)
+    prepare_layers(args.source_dir, args.context_dir, args.layer_bytes)
 
 
 if __name__ == "__main__":

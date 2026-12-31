@@ -150,6 +150,45 @@ class CreateDockerfileTests(unittest.TestCase):
                 create_dockerfile(context, "/data")
             self.assertFalse((context / "Dockerfile").exists())
 
+    def test_selected_ranges_work_after_previous_parts_are_cleaned(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            for index in range(5):
+                (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
+            context = root / "context"
+            prepare_layers(source, context, layer_bytes=10)
+            cleanup_layers(source, context, first_layer=0, layer_count=3)
+            create_dockerfile(context, "/data", first_layer=3, layer_count=2)
+            dockerfile = (context / "Dockerfile").read_text()
+            self.assertEqual(dockerfile.count("RUN --mount=type=bind"), 2)
+            self.assertIn("source=layer-03.txt,target=/layer.txt", dockerfile)
+            self.assertNotIn("source=layer-00.txt", dockerfile)
+            ignore = (context / ".dockerignore").read_text()
+            self.assertIn("!layers/0003/**", ignore)
+            self.assertNotIn("!layers/0000/", ignore)
+            cleanup_layers(source, context, first_layer=3, layer_count=2)
+            self.assertEqual(list(source.iterdir()), [])
+
+    def test_invalid_and_gapped_partition_ranges_fail_before_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            for index in range(2):
+                (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
+            context = root / "context"
+            prepare_layers(source, context, layer_bytes=10)
+            for first, count in [(-1, 1), (0, 0), (0, 3), (2, 1)]:
+                with self.subTest(first_layer=first, layer_count=count):
+                    with self.assertRaises(ValueError):
+                        create_dockerfile(context, "/data", first, count)
+            (context / "layer-01.txt").rename(context / "layer-02.txt")
+            with self.assertRaisesRegex(ValueError, "contiguous"):
+                create_dockerfile(context, "/data", first_layer=0, layer_count=2)
+            self.assertFalse((context / "Dockerfile").exists())
+
 
 class CleanupLayerTests(unittest.TestCase):
     def test_cleanup_removes_only_built_sources_and_staging(self) -> None:

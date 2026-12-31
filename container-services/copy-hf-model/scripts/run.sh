@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)/scripts/con
 require_command "$PYTHON"
 require_command hf
 validate_local_cleanup
+validate_image_partitioning
 
 operation="${1:-run}"
 [[ $# -le 1 ]] || fail "Expected at most one operation."

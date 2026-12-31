@@ -6,6 +6,7 @@ require_command "$PYTHON"
 require_command docker
 require_command gdown
 validate_local_cleanup
+validate_image_partitioning
 
 GDRIVE_FILE_ID="${GDRIVE_FILE_ID:-}"
 GDRIVE_FILE_NAME="${GDRIVE_FILE_NAME:-$GDRIVE_FILE_ID}"
