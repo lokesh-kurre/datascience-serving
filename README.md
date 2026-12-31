@@ -304,7 +304,7 @@ make test
 ## Google Drive Model Images
 
 Run [Build and Push GDrive Model Image](.github/workflows/push-g-drive-files-to-dockerhub.yml)
-with a `file_id`, optional `file_name`, and `is_folder`. The workflow downloads
+with a `file_id` and `is_folder`. The workflow downloads
 files on the runner with `gdown` and uses the same layer generator as Hugging Face:
 `layer-XX.txt` manifests, at most 20 GB of file data per copy layer, and hard-linked
 staging without another payload copy. Disk capacity is printed before download,
@@ -312,14 +312,14 @@ after download, and before build.
 
 The workflow passes `--destination-dir /data` to Dockerfile generation. Files remain under
 `/data` in the final image, including any `.cache` files from
-Drive. A single-file download uses `file_name` (defaulting to `file_id`); a folder
+Drive. A single-file download uses `file_id` as its filename; a folder
 download preserves its contents' relative paths. The image tag remains
 `<DOCKERHUB_USERNAME>/test:gdrive-<file_id>`. `FILE_ID`, `FILE_NAME`, and `IS_FOLDER`
 remain available as image environment variables; `MODEL_DIR` is `/data`.
 No runtime merging is required. Files larger than 20 GB fail explicitly, and the
 runner still needs space for downloading and BuildKit snapshots/export.
-The equivalent Make parameters are `GDRIVE_FILE_ID`, `GDRIVE_FILE_NAME`, and
-`GDRIVE_IS_FOLDER`.
+The equivalent Make parameters are `GDRIVE_FILE_ID` and `GDRIVE_IS_FOLDER`.
+Local Make runs can optionally override the filename with `GDRIVE_FILE_NAME`.
 
 ## Copy External Images to Docker Hub
 

@@ -7,10 +7,6 @@ on:
         description: "Google Drive File ID"
         required: true
         type: string
-      file_name:
-        description: "Output file name (defaults to file ID)"
-        required: false
-        type: string
       is_folder:
         description: "Is the Google Drive item a folder?"
         required: true
@@ -40,7 +36,6 @@ jobs:
       - name: Copy Google Drive Files
         env:
           GDRIVE_FILE_ID: ${{ inputs.file_id }}
-          GDRIVE_FILE_NAME: ${{ inputs.file_name || inputs.file_id }}
           GDRIVE_IS_FOLDER: ${{ inputs.is_folder }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

@@ -31,5 +31,7 @@
 
 ### Removed
 
+- The Google Drive workflow's optional filename input; single files use their
+  Drive file ID as the filename.
 - The NGC-only sync workflow, replaced by the generic external image mirror.
 - Google Drive archive creation and extraction; image contents remain in `/data`.

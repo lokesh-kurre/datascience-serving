@@ -209,6 +209,18 @@ class ContainerServiceTests(unittest.TestCase):
                 self.assertIn(str(self.root / "build/gdrive"), " ".join(download["args"]))
                 self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
 
+    def test_gdrive_default_filename_with_workflow_cleanup_enabled(self) -> None:
+        self.environment["CLEANUP_LOCAL_FILES"] = "true"
+        self.environment["PARTITION_IMAGES"] = "false"
+        entries = self.run_make("gdrive2hub", "GDRIVE_FILE_ID=drive-id", "PUSH=false")
+        build = next(
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+        )
+        self.assertEqual(build["paths"], ["drive-id"])
+        self.assertIn('ENV FILE_NAME="drive-id"', build["dockerfile"])
+        self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
+
     def test_hf_packaging_and_download_only_alias(self) -> None:
         entries = self.run_make(
             "hf2hub", "REPO_ID=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
