@@ -77,6 +77,7 @@ def create_dockerfile(
             "    else:\n"
             "        target.parent.mkdir(parents=True, exist_ok=True)\n"
             "        shutil.copy2(source, target)\n"
+            '    print(f"Included {relative!s} -> {target!s}", flush=True)\n'
             "PY"
         )
     dockerfile.append(

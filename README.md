@@ -20,6 +20,8 @@ Use Bash, Make, Python 3.10+, and Docker. Model-image builds require Docker Buil
 Install `huggingface_hub` (the `hf` CLI) for Hugging Face downloads, `gdown` for
 Google Drive, and Skopeo for external image mirroring. Triton builds also require
 Git, access to NGC, and sufficient disk space.
+Model-image commands also use `flock` (provided by util-linux on Linux) to protect
+reusable build workspaces.
 
 Every Makefile includes the root `.env` and exports its variables. For example:
 
@@ -103,6 +105,22 @@ root. Google Drive single files use their file ID as the filename; local Make
 runs may override it with `GDRIVE_FILE_NAME`.
 Staging directories can be overridden with `HF_WORK_DIR`, `GDRIVE_WORK_DIR`,
 and `LOCAL_WORK_DIR`.
+Builds reuse `HF_WORK_DIR/.images/<model-basename>`,
+`GDRIVE_WORK_DIR/.images/<file-ID>`, or `LOCAL_WORK_DIR`, without random run
+directories. Generated staging is refreshed on each build, while downloads stay
+in their local source directories. A lock prevents concurrent builds from
+overwriting the same workspace; overlapping sources, symlinks, and unowned
+generated paths are rejected.
+
+Each workspace retains `Dockerfile` for a combined image, or `Dockerfile.00`,
+`Dockerfile.01`, etc. for partitioned images. Builds print each Dockerfile and its
+selected manifests, use `--progress=plain`, and report included paths during copy
+steps. Docker may display cached steps without rerunning their copy logs.
+Operational steps print their purpose and quoted command before executing,
+including disk checks, downloads, grouping, Dockerfile generation, builds, and cleanup.
+Authentication commands and tokens are not printed.
+Cleanup removes packaged data, not these saved Dockerfiles. The next build
+replaces previous generated files. Old `run.*` folders are not deleted automatically.
 
 Downloads finish before grouping. The helpers create JSON-lines
 `layer-XX.txt` manifests and a generated Dockerfile. Hard-linked staging avoids
@@ -116,9 +134,8 @@ contexts still transfer model bytes to the builder; they are not direct host
 filesystem mounts or a guarantee of faster builds.
 Hugging Face download metadata under `.cache/huggingface` is excluded from images
 but retained locally, including when cleanup is enabled. `HF_XET_CACHE` is a
-persistent download cache; builds do not create a per-run Xet cache. Unique
-`run.*` directories isolate generated build contexts and hard-linked staging;
-they are not download directories. Google Drive cache files are included.
+persistent download cache; builds do not create a per-run Xet cache.
+Google Drive cache files are included.
 
 Files larger than `LAYER_BYTES`, symlinks, and empty sources are rejected.
 The limit measures file data, not compressed registry blob size. Disk capacity

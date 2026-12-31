@@ -14,9 +14,5 @@ validate_image_partitioning
 source_dir="$(cd -- "$LOCAL_SOURCE_DIR" && pwd)"
 LOCAL_WORK_DIR="${LOCAL_WORK_DIR:-$BUILD_DIR/local}"
 [[ "$LOCAL_WORK_DIR" == /* ]] || LOCAL_WORK_DIR="$ROOT_DIR/$LOCAL_WORK_DIR"
-mkdir -p -- "$LOCAL_WORK_DIR"
-run_dir="$(mktemp -d "$LOCAL_WORK_DIR/run.XXXXXX")"
-completed=false
-trap 'if [[ "${CLEANUP_LOCAL_FILES:-false}" == true && "$completed" == true ]]; then rm -rf -- "$run_dir"; fi' EXIT
-build_layered_image "$source_dir" "$run_dir/context" "${LOCAL_DESTINATION_DIR:-/data}" "$LOCAL_OUTPUT_IMAGE"
-completed=true
+prepare_layered_workspace "$source_dir" "$LOCAL_WORK_DIR"
+build_layered_image "$source_dir" "$LOCAL_WORK_DIR/context" "${LOCAL_DESTINATION_DIR:-/data}" "$LOCAL_OUTPUT_IMAGE"

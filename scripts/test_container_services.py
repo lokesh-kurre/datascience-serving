@@ -30,7 +30,7 @@ if tool == "docker" and args[0] == "login":
     entry["token"] = sys.stdin.read()
 if tool == "docker" and args[:2] == ["buildx", "build"]:
     context = Path(args[-1])
-    entry["dockerfile"] = (context / "Dockerfile").read_text()
+    entry["dockerfile"] = Path(args[args.index("--file") + 1]).read_text()
     entry["dockerignore"] = (context / ".dockerignore").read_text()
     manifests = [
         context / name
@@ -171,6 +171,7 @@ class ContainerServiceTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        self.last_output = result.stdout + result.stderr
         self.assertNotIn("test-source-token", result.stdout + result.stderr)
         self.assertNotIn("test-hub-token", result.stdout + result.stderr)
         entries = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -281,7 +282,7 @@ class ContainerServiceTests(unittest.TestCase):
     def test_local_defaults_retain_downloads_and_manifests(self) -> None:
         self.run_make("pull-hf2local", "HF_REPO=owner/model")
         self.run_make("push-hf2hub", "HF_REPO=owner/model", "PUSH=false")
-        run = next((self.root / "build/hf").glob("run.*"))
+        run = self.root / "build/hf/.images/model"
         self.assertTrue((run / "source/weights.bin").exists())
         self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
@@ -321,7 +322,7 @@ class ContainerServiceTests(unittest.TestCase):
             "push-hf2hub", "HF_REPO=owner/model", "PUSH=false",
             "CLEANUP_LOCAL_FILES=true", success=False,
         )
-        run = next((self.root / "build/hf").glob("run.*"))
+        run = self.root / "build/hf/.images/model"
         self.assertTrue((run / "source/weights.bin").exists())
         self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
@@ -452,7 +453,7 @@ class ContainerServiceTests(unittest.TestCase):
             "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
             "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
         )
-        run = next((self.root / "build/hf").glob("run.*"))
+        run = self.root / "build/hf/.images/model"
         remaining = [f"shard-{index}.bin" for index in range(3, 8)]
         self.assertEqual(sorted(p.name for p in source.glob("*.bin")), remaining)
         self.assertEqual(sorted(p.name for p in (run / "source").glob("*.bin")), remaining)
@@ -554,6 +555,11 @@ class ContainerServiceTests(unittest.TestCase):
             ],
         )
         self.assertTrue(all("!layers/" not in item["dockerignore"] for item in builds))
+        workspace = self.root / "build/local"
+        for part, build in enumerate(builds):
+            dockerfile = workspace / f"Dockerfile.{part:02d}"
+            self.assertEqual(build["args"][build["args"].index("--file") + 1], str(dockerfile))
+            self.assertEqual(dockerfile.read_text(), build["dockerfile"])
         self.assertEqual(
             sorted(name for item in builds for name in item["paths"]),
             [f"shard-{index}.bin" for index in range(8)],
@@ -582,6 +588,111 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertNotIn("!layers/", builds[0]["dockerignore"])
         self.assertTrue((source / "weights.bin").exists())
 
+    def test_model_builds_reuse_workspaces_and_keep_verbose_dockerfiles(self) -> None:
+        self.run_make("pull-hf2local", "HF_REPO=owner/model")
+        self.run_make("pull-gdrive2local", "GDRIVE_FILE_ID=drive-id")
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        for target, variables, workspace in (
+            ("build-hf-image", ["HF_REPO=owner/model"], "build/hf/.images/model"),
+            ("build-gdrive-image", ["GDRIVE_FILE_ID=drive-id"], "build/gdrive/.images/drive-id"),
+            ("build-local-image", [
+                f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model",
+            ], "build/local"),
+        ):
+            with self.subTest(target=target):
+                builds = []
+                for _ in range(2):
+                    entries = self.run_make(target, *variables)
+                    builds.append(next(
+                        item for item in entries
+                        if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+                    ))
+                expected = self.root / workspace / "Dockerfile"
+                self.assertEqual(
+                    [item["args"][item["args"].index("--file") + 1] for item in builds],
+                    [str(expected), str(expected)],
+                )
+                self.assertEqual(expected.read_text(), builds[-1]["dockerfile"])
+                self.assertIn(f"Dockerfile: {expected}", self.last_output)
+                self.assertIn(expected.read_text(), self.last_output)
+                self.assertIn("Layer manifest:", self.last_output)
+                disk_purpose = self.last_output.index(
+                    "Checking free disk space before grouping model files"
+                )
+                disk_command = self.last_output.index("Command: df -h", disk_purpose)
+                disk_table = self.last_output.index("Filesystem", disk_command)
+                grouping = self.last_output.index(
+                    "Preparing size-limited model layers and file manifests", disk_table
+                )
+                self.assertLess(disk_purpose, disk_command)
+                self.assertLess(disk_command, disk_table)
+                self.assertLess(disk_table, grouping)
+                self.assertIn("Building model image", self.last_output)
+                self.assertIn("Command: docker buildx build --progress=plain", self.last_output)
+                self.assertTrue(all("--progress=plain" in item["args"] for item in builds))
+                self.assertEqual(builds[0]["named_contexts"], builds[1]["named_contexts"])
+        self.assertTrue((source / "weights.bin").is_file())
+
+    def test_workspace_refresh_preserves_sources_and_rejects_unowned_paths(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        variables = [f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model"]
+        for workspace in (source, source / "nested"):
+            with self.subTest(workspace=workspace):
+                entries = self.run_make(
+                    "build-local-image", *variables, f"LOCAL_WORK_DIR={workspace}",
+                    success=False,
+                )
+                self.assertEqual(entries, [])
+                self.assertIn("separate from the original source", self.last_output)
+        workspace = self.root / "build/local"
+        (workspace / "context").mkdir(parents=True)
+        sentinel = workspace / "context/user-data"
+        sentinel.write_text("retain")
+        self.run_make("build-local-image", *variables, success=False)
+        self.assertIn("unowned build files", self.last_output)
+        self.assertEqual(sentinel.read_text(), "retain")
+        self.assertEqual((source / "weights.bin").read_bytes(), b"weights")
+
+    def test_workspace_lock_rejects_concurrent_build_without_refreshing(self) -> None:
+        import fcntl
+
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        workspace = self.root / "build/local"
+        workspace.mkdir(parents=True)
+        descriptor = os.open(workspace, os.O_RDONLY)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            entries = self.run_make(
+                "build-local-image", f"LOCAL_SOURCE_DIR={source}",
+                "LOCAL_OUTPUT_IMAGE=envuser/test:model", success=False,
+            )
+            self.assertEqual(entries, [])
+            self.assertIn("workspace is already in use", self.last_output)
+            self.assertFalse((workspace / ".layered-image-workspace").exists())
+        finally:
+            os.close(descriptor)
+        self.assertTrue((source / "weights.bin").is_file())
+
+    def test_workspace_refresh_rejects_symlinked_generated_directories(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        variables = [f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model"]
+        self.run_make("build-local-image", *variables)
+        context = self.root / "build/local/context"
+        shutil.rmtree(context)
+        context.symlink_to(source, target_is_directory=True)
+        self.run_make("build-local-image", *variables, success=False)
+        self.assertIn("Unsafe generated workspace path", self.last_output)
+        self.assertTrue(context.is_symlink())
+        self.assertEqual((source / "weights.bin").read_bytes(), b"weights")
+
     def test_partition_failure_deletes_only_completed_image_sources(self) -> None:
         source = self.root / "offline"
         source.mkdir()
@@ -597,7 +708,7 @@ class ContainerServiceTests(unittest.TestCase):
             sorted(path.name for path in source.iterdir()),
             [f"shard-{index}.bin" for index in range(3, 8)],
         )
-        run = next((self.root / "build/local").glob("run.*"))
+        run = self.root / "build/local"
         self.assertEqual(
             sorted(path.name for path in (run / "context").glob("layer-*.txt")),
             [f"layer-{index:02d}.txt" for index in range(3, 8)],

@@ -20,8 +20,9 @@ if [[ "$operation" == pull-local ]]; then
     export HF_TOKEN="${HF_TOKEN:-}"
     export HF_XET_CACHE="${HF_XET_CACHE:-$BUILD_DIR/hf/xet-cache}"
     mkdir -p -- "$local_dir"
-    df -h "$local_dir"
-    hf download "$HF_REPO" --local-dir "$local_dir"
+    run_step "Checking free disk space before the Hugging Face download" df -h "$local_dir"
+    run_step "Downloading Hugging Face repository $HF_REPO into the persistent local directory" \
+        hf download "$HF_REPO" --local-dir "$local_dir"
     printf 'Downloaded %s to %s\n' "$HF_REPO" "$local_dir"
     exit 0
 fi
@@ -34,13 +35,12 @@ output_image="${HF_OUTPUT_IMAGE:-${DOCKERHUB_USERNAME:-}/test:${HF_REPO##*/}}"
     fail "DOCKERHUB_USERNAME or HF_OUTPUT_IMAGE is required."
 HF_WORK_DIR="${HF_WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/hf}"
 [[ "$HF_WORK_DIR" == /* ]] || HF_WORK_DIR="$ROOT_DIR/$HF_WORK_DIR"
-mkdir -p -- "$HF_WORK_DIR"
-run_dir="$(mktemp -d "$HF_WORK_DIR/run.XXXXXX")"
-completed=false
-trap 'if [[ "${CLEANUP_LOCAL_FILES:-false}" == true && "$completed" == true ]]; then rm -rf -- "$run_dir"; fi' EXIT
-source_dir="$run_dir/source"
-df -h "$HF_WORK_DIR" "$ROOT_DIR"
-"$PYTHON" - "$local_dir" "$source_dir" <<'PY'
+workspace_dir="$HF_WORK_DIR/.images/${HF_REPO##*/}"
+prepare_layered_workspace "$local_dir" "$workspace_dir"
+source_dir="$workspace_dir/source"
+run_step "Checking free disk space before staging Hugging Face files" df -h "$HF_WORK_DIR" "$ROOT_DIR"
+run_step "Hard-linking model files for packaging while excluding Hugging Face download metadata" \
+    "$PYTHON" - "$local_dir" "$source_dir" <<'PY'
 import os
 from pathlib import Path
 import shutil
@@ -58,7 +58,6 @@ shutil.copytree(
     source, destination, copy_function=os.link, symlinks=True, ignore=ignore_metadata
 )
 PY
-df -h "$HF_WORK_DIR" "$ROOT_DIR"
-build_layered_image "$source_dir" "$run_dir/context" "/hf_hub/${HF_REPO##*/}" \
+run_step "Checking free disk space after staging Hugging Face files" df -h "$HF_WORK_DIR" "$ROOT_DIR"
+build_layered_image "$source_dir" "$workspace_dir/context" "/hf_hub/${HF_REPO##*/}" \
     "$output_image" "" "$local_dir"
-completed=true
