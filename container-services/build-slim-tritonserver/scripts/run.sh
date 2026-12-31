@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="${ROOT_DIR:-$(cd -- "$SCRIPT_DIR/../../.." && pwd)}"
 ROOT_DIR="$(cd -- "$ROOT_DIR" && pwd)" || { echo "Error: ROOT_DIR does not exist." >&2; exit 1; }
 TRITON_TAG="${TRITON_TAG-24.05}"
+PYTHON="${PYTHON:-python3}"
 DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME-lokeshkurre}"
 BACKENDS="${BACKENDS-python dali onnxruntime tensorrt}"
 REPOAGENTS="${REPOAGENTS-}"
@@ -43,7 +44,7 @@ info() {
         "$TRITON_FULL_IMAGE" "$TRITON_MIN_IMAGE" "$OUTPUT_IMAGE" "$WRAPPER_IMAGE" "$DOCKERFILE_DIR"
 }
 compose() {
-    require_command python3
+    require_command "$PYTHON"
     require_command docker
     [[ -f "$TRITON_SRC/compose.py" ]] || fail "Missing $TRITON_SRC/compose.py; initialize the Triton submodule first."
     mkdir -p -- "$DOCKERFILE_DIR"
@@ -58,7 +59,7 @@ compose() {
     if [[ "$ENABLE_GPU" == ON ]]; then flags+=(--enable-gpu); else flags+=(--enable-gpu false); fi
     [[ "$SKIP_PULL" == true ]] && flags+=(--skip-pull)
     [[ "$VERBOSE" == true ]] && flags+=(--verbose)
-    (cd -- "$TRITON_SRC" && python3 compose.py "${flags[@]}")
+    (cd -- "$TRITON_SRC" && "$PYTHON" compose.py "${flags[@]}")
     [[ -f "$DOCKERFILE_PATH" ]] || fail "compose.py did not generate $DOCKERFILE_PATH."
     printf 'Generated %s\n' "$DOCKERFILE_PATH"
 }
@@ -103,16 +104,17 @@ login() {
     fi
 }
 
-operation="${1:-help}"
+operation="${1-help}"
 [[ $# -le 1 ]] || fail "Expected one operation."
 case "$operation" in help|info) ;; *) mkdir -p -- "$TMPDIR" ;; esac
 case "$operation" in
     help)
         cat <<'EOF'
 Usage: make -C container-services/build-slim-tritonserver [target] [VARIABLE=value ...]
+Root entry point: make push-triton2hub TRITON_ACTION=<target>
 Targets: help info compose build push-minimal build-fastapi-wrapper
          push-fastapi-wrapper build-and-push update-submodule
-Configuration: TRITON_TAG DOCKERHUB_USERNAME BACKENDS REPOAGENTS ENABLE_GPU
+Configuration: TRITON_TAG PYTHON DOCKERHUB_USERNAME BACKENDS REPOAGENTS ENABLE_GPU
   BUILD_DIR DOCKERFILE_DIR TRITON_SRC TRITON_FULL_IMAGE TRITON_MIN_IMAGE
   OUTPUT_IMAGE WRAPPER_IMAGE SKIP_PULL VERBOSE
 Optional login: SOURCE_ACCESS_TOKEN (NGC), DOCKERHUB_TOKEN (Docker Hub)
@@ -128,7 +130,7 @@ EOF
     build-and-push)
         validate
         require_command git
-        require_command python3
+        require_command "$PYTHON"
         require_command docker
         update_submodule
         login

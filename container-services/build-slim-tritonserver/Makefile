@@ -3,6 +3,8 @@ ROOT_DIR ?= $(abspath ../..)
 RUNNER ?= $(ROOT_DIR)/container-services/build-slim-tritonserver/scripts/run.sh
 
 TRITON_TAG ?= 24.05
+TRITON_ACTION ?= build-and-push
+PYTHON ?= python3
 DOCKERHUB_USERNAME ?= lokeshkurre
 BACKENDS ?= python dali onnxruntime tensorrt
 REPOAGENTS ?=
@@ -23,7 +25,10 @@ DOCKERHUB_TOKEN ?=
 
 .EXPORT_ALL_VARIABLES:
 
-.PHONY: help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-and-push update-submodule
+.PHONY: help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-and-push update-submodule run
 
 help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-and-push update-submodule:
 	@bash "$(RUNNER)" "$@"
+
+run:
+	@bash "$(RUNNER)" "$(TRITON_ACTION)"

@@ -20,7 +20,7 @@ LAYER_BYTES ?= 20000000000
 .EXPORT_ALL_VARIABLES:
 .PHONY: help run
 help:
-	@echo "make local2hub SOURCE_DIR=/path/to/files OUTPUT_IMAGE=username/test:model-A"
+	@echo "make push-local2hub SOURCE_DIR=/path/to/files OUTPUT_IMAGE=username/test:model-A"
 	@echo "Optional: DESTINATION_DIR PARTITION_IMAGES=true LAYERS_PER_IMAGE=3 LAYER_BYTES=20000000000"
 	@echo "PUSH=true publishes every image; PUSH=false loads images locally."
 	@echo "CLEANUP_LOCAL_FILES=true deletes source files only after their image succeeds."

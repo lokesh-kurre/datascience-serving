@@ -15,7 +15,7 @@ PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
 
 .PHONY: help run
 help:
-	@echo "make external2hub SOURCE_IMAGE=ghcr.io/owner/image:latest"
+	@echo "make push-external2hub SOURCE_IMAGE=ghcr.io/owner/image:latest"
 	@echo "Optional: SOURCE_USERNAME SOURCE_ACCESS_TOKEN EXTERNAL_OUTPUT_IMAGE"
 
 run:

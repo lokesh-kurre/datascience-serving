@@ -62,6 +62,8 @@ if tool == "git" and args[0] == "config":
     print("submodule.extern/tritonserver.path container-services/build-slim-tritonserver/extern/tritonserver")
 with Path(os.environ["TEST_LOG"]).open("a") as stream:
     stream.write(json.dumps(entry) + "\\n")
+if tool == "custom-python":
+    os.execv(sys.executable, [sys.executable, *args])
 if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_DOCKER_FAIL"):
     sys.exit(7)
 if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_FAIL_TAG_SUFFIX"):
@@ -104,7 +106,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.log = self.root / "commands.jsonl"
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for tool in ("docker", "skopeo", "gdown", "hf", "git"):
+        for tool in ("docker", "skopeo", "gdown", "hf", "git", "custom-python"):
             script = bin_dir / tool
             script.write_text(TOOL_STUB)
             script.chmod(0o755)
@@ -164,12 +166,12 @@ class ContainerServiceTests(unittest.TestCase):
         return entries
 
     def test_external_alias_loads_env_and_honors_command_line_overrides(self) -> None:
-        entries = self.run_make("external2hub")
+        entries = self.run_make("push-external2hub")
         copy = next(item for item in entries if item["tool"] == "skopeo")
         self.assertIn("--all", copy["args"])
         self.assertEqual(copy["args"][-1], "docker://envuser/external:image-latest")
         entries = self.run_make(
-            "external2hub", "SOURCE_IMAGE=nvcr.io/nvidia/tritonserver:24.05-py3",
+            "push-external2hub", "SOURCE_IMAGE=nvcr.io/nvidia/tritonserver:24.05-py3",
             "SOURCE_USERNAME=", "DOCKERHUB_USERNAME=cliuser",
         )
         copy = next(item for item in entries if item["tool"] == "skopeo")
@@ -181,14 +183,14 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertIn("$oauthtoken", login["args"])
 
     def test_partial_source_credentials_fail_without_copying(self) -> None:
-        entries = self.run_make("external2hub", "SOURCE_ACCESS_TOKEN=", success=False)
+        entries = self.run_make("push-external2hub", "SOURCE_ACCESS_TOKEN=", success=False)
         self.assertFalse(any(item["tool"] == "skopeo" for item in entries))
 
     def test_gdrive_alias_packages_files_and_folders_under_data(self) -> None:
         for folder in ("false", "true"):
             with self.subTest(folder=folder):
                 entries = self.run_make(
-                    "gdrive2hub", "GDRIVE_FILE_ID=drive-id",
+                    "push-gdrive2hub", "GDRIVE_FILE_ID=drive-id",
                     f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin",
                     "PUSH=false", "CLEANUP_LOCAL_FILES=true",
                 )
@@ -212,7 +214,7 @@ class ContainerServiceTests(unittest.TestCase):
     def test_gdrive_default_filename_with_workflow_cleanup_enabled(self) -> None:
         self.environment["CLEANUP_LOCAL_FILES"] = "true"
         self.environment["PARTITION_IMAGES"] = "false"
-        entries = self.run_make("gdrive2hub", "GDRIVE_FILE_ID=drive-id", "PUSH=false")
+        entries = self.run_make("push-gdrive2hub", "GDRIVE_FILE_ID=drive-id", "PUSH=false")
         build = next(
             item for item in entries
             if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
@@ -223,7 +225,7 @@ class ContainerServiceTests(unittest.TestCase):
 
     def test_hf_packaging_and_download_only_alias(self) -> None:
         entries = self.run_make(
-            "hf2hub", "REPO_ID=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
+            "push-hf2hub", "REPO_ID=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
         )
         build = next(
             item for item in entries
@@ -239,7 +241,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertTrue((self.root / "build/hf/owner/model/weights.bin").is_file())
 
     def test_local_defaults_retain_downloads_and_manifests(self) -> None:
-        self.run_make("hf2hub", "REPO_ID=owner/model", "PUSH=false")
+        self.run_make("push-hf2hub", "REPO_ID=owner/model", "PUSH=false")
         run = next((self.root / "build/hf").glob("run.*"))
         self.assertTrue((run / "model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
@@ -247,7 +249,7 @@ class ContainerServiceTests(unittest.TestCase):
     def test_failed_build_retains_files_even_when_cleanup_enabled(self) -> None:
         self.environment["TEST_DOCKER_FAIL"] = "1"
         self.run_make(
-            "hf2hub", "REPO_ID=owner/model", "PUSH=false",
+            "push-hf2hub", "REPO_ID=owner/model", "PUSH=false",
             "CLEANUP_LOCAL_FILES=true", success=False,
         )
         run = next((self.root / "build/hf").glob("run.*"))
@@ -255,7 +257,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertTrue((run / "context/layer-00.txt").exists())
 
     def test_triton_alias_uses_moved_source_and_shared_build_directory(self) -> None:
-        entries = self.run_make("triton2hub", "TRITON_TAG=24.05", "ENABLE_GPU=OFF")
+        entries = self.run_make("push-triton2hub", "TRITON_TAG=24.05", "ENABLE_GPU=OFF")
         compose = next(item for item in entries if item["tool"] == "compose")
         gpu_index = compose["args"].index("--enable-gpu")
         self.assertEqual(compose["args"][gpu_index + 1], "false")
@@ -274,6 +276,38 @@ class ContainerServiceTests(unittest.TestCase):
         )
         self.assertEqual(update["args"][-1], "container-services/build-slim-tritonserver/extern/tritonserver")
 
+    def test_triton_compose_honors_shared_python_override(self) -> None:
+        entries = self.run_make("push-triton2hub", "TRITON_ACTION=compose", "PYTHON=custom-python")
+        self.assertEqual([item["tool"] for item in entries], ["custom-python", "compose"])
+        self.run_make(
+            "push-triton2hub", "TRITON_ACTION=compose", "PYTHON=missing-triton-python",
+            success=False,
+        )
+        self.run_make("push-triton2hub", "TRITON_ACTION=--help", success=False)
+        self.run_make("push-triton2hub", "TRITON_ACTION=", success=False)
+
+    def test_removed_root_targets_are_not_accessible(self) -> None:
+        for target in (
+            "hf2hub", "gdrive2hub", "local2hub", "external2hub", "triton2hub",
+            "copy-external-image", "copy-gdrive-files", "copy-hf-model",
+            "build-slim-tritonserver", "info", "build", "compose",
+            "push-minimal", "build-fastapi-wrapper", "push-fastapi-wrapper",
+        ):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    [
+                        "make", "--no-print-directory", "--dry-run",
+                        "-f", str(REPOSITORY / "Makefile"),
+                        f"ROOT_DIR={self.root}", target,
+                    ],
+                    cwd=self.root,
+                    env=self.environment,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("No rule to make target", result.stderr)
+
     def test_150_gb_offline_source_partitions_into_three_pushed_images(self) -> None:
         source = self.root / "offline"
         source.mkdir()
@@ -281,7 +315,7 @@ class ContainerServiceTests(unittest.TestCase):
             with (source / f"shard-{index}.bin").open("wb") as stream:
                 stream.truncate(20_000_000_000 if index < 7 else 10_000_000_000)
         entries = self.run_make(
-            "local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
+            "push-local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
             "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
         )
         builds = [
@@ -307,7 +341,7 @@ class ContainerServiceTests(unittest.TestCase):
         source.mkdir()
         (source / "weights.bin").write_bytes(b"weights")
         entries = self.run_make(
-            "local2hub", "SOURCE_DIR=offline", "OUTPUT_IMAGE=envuser/test:model-A",
+            "push-local2hub", "SOURCE_DIR=offline", "OUTPUT_IMAGE=envuser/test:model-A",
             "PUSH=false",
         )
         builds = [
@@ -326,7 +360,7 @@ class ContainerServiceTests(unittest.TestCase):
             (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
         self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
         self.run_make(
-            "local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
+            "push-local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
             "PUSH=false", "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
             "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
         )

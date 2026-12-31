@@ -22,7 +22,7 @@ LAYER_BYTES ?= 20000000000
 
 .PHONY: help run
 help:
-	@echo "make gdrive2hub GDRIVE_FILE_ID=<id> GDRIVE_IS_FOLDER=false"
+	@echo "make push-gdrive2hub GDRIVE_FILE_ID=your-file-id GDRIVE_IS_FOLDER=false"
 	@echo "Optional: GDRIVE_FILE_NAME GDRIVE_OUTPUT_IMAGE WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
 
 run:

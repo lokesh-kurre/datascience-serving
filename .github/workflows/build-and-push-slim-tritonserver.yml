@@ -5,7 +5,7 @@ on:
       triton_tag:
         description: "Triton Release Tag (e.g., 24.04, 24.05)"
         required: true
-        default: "24.04"
+        default: "24.05"
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
@@ -19,4 +19,4 @@ jobs:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           SOURCE_ACCESS_TOKEN: ${{ secrets.SOURCE_ACCESS_TOKEN }}
-        run: make triton2hub
+        run: make push-triton2hub

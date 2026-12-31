@@ -5,47 +5,42 @@ BUILD_DIR ?= $(ROOT_DIR)/build
 TMPDIR ?= $(BUILD_DIR)/tmp
 PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
 PYTHON ?= python3
+TRITON_ACTION ?= build-and-push
 
 .EXPORT_ALL_VARIABLES:
-.PHONY: help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper
-.PHONY: copy-external-image copy-gdrive-files copy-hf-model build-slim-tritonserver clean test
-.PHONY: hf2hub external2hub gdrive2hub triton2hub pull-hf2local
-.PHONY: local2hub
+.PHONY: help clean test pull-hf2local push-triton2hub
+.PHONY: push-hf2hub push-external2hub push-gdrive2hub push-local2hub
 
 help:
 	@echo "Usage: make <target> [VARIABLE=value ...]"
-	@echo "  external2hub             Mirror any external registry image to Docker Hub"
-	@echo "  gdrive2hub               Package Google Drive files in /data"
-	@echo "  hf2hub                   Package Hugging Face models in /hf_hub/<model-ID>"
-	@echo "  pull-hf2local             Download Hugging Face files only (HF_LOCAL_DIR)"
-	@echo "  local2hub                Package offline files; optionally partition images"
-	@echo "  triton2hub               Update Triton, build and push minimal + wrapper images"
-	@echo "  info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper"
-	@echo "                           Existing standalone Triton build operations"
+	@echo "  push-external2hub        Mirror an external registry image to Docker Hub"
+	@echo "  push-gdrive2hub          Package and push Google Drive files in /data"
+	@echo "  push-hf2hub              Package and push Hugging Face models"
+	@echo "  push-local2hub           Package and push offline files; optionally partition"
+	@echo "  pull-hf2local            Download Hugging Face files only (HF_LOCAL_DIR)"
+	@echo "  push-triton2hub          Update Triton, build and push minimal + wrapper images"
+	@echo "                           TRITON_ACTION=info|compose|build|... selects a subcommand"
 	@echo "  test                     Run container-service tests"
 	@echo "  clean                    Remove build artifacts beneath the repository"
 	@echo "All Makefiles include the root .env; command-line variables override defaults."
 
-info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper:
-	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/build-slim-tritonserver" "$@"
-
-external2hub copy-external-image:
+push-external2hub:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-external-image" run
 
-gdrive2hub copy-gdrive-files:
+push-gdrive2hub:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-gdrive-files" run
 
-hf2hub copy-hf-model:
+push-hf2hub:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-hf-model" run
 
 pull-hf2local:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-hf-model" pull-local
 
-local2hub:
+push-local2hub:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-local-files" run
 
-triton2hub build-slim-tritonserver:
-	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/build-slim-tritonserver" build-and-push
+push-triton2hub:
+	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/build-slim-tritonserver" run
 
 test:
 	@mkdir -p "$(TMPDIR)"
