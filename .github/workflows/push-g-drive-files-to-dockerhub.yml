@@ -41,4 +41,6 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
-        run: make push-gdrive2hub
+        run: |
+          make pull-gdrive2local
+          make push-gdrive2hub

@@ -42,6 +42,7 @@ login_dockerhub() {
 build_layered_image() {
     local source_dir="$1" context_dir="$2" destination_dir="$3" output_image="$4"
     local metadata="${5:-}"
+    local cleanup_source_dir="${6:-$source_dir}"
     validate_local_cleanup
     validate_image_partitioning
     local -a build_flags=()
@@ -105,12 +106,24 @@ with Path(sys.argv[1]).open("a") as stream:
 PY
         fi
         df -h "$source_dir" "$ROOT_DIR"
-        docker buildx build "${build_flags[@]}" --tag "$image" \
+        local -a layer_contexts=()
+        local layer_index layer_context_name layer_directory
+        for ((layer_index = first_layer; layer_index < first_layer + layer_count; layer_index++)); do
+            layer_context_name="$(printf 'layer_%02d' "$layer_index")"
+            layer_directory="$(printf '%s/layers/%04d' "$context_dir" "$layer_index")"
+            layer_contexts+=(--build-context "$layer_context_name=$layer_directory")
+        done
+        docker buildx build "${build_flags[@]}" "${layer_contexts[@]}" --tag "$image" \
             --file "$context_dir/Dockerfile" "$context_dir"
         if [[ "${CLEANUP_LOCAL_FILES:-false}" == true ]]; then
-            "$PYTHON" "$ROOT_DIR/scripts/cleanup_file_layers.py" \
-                --source-dir "$source_dir" --context-dir "$context_dir" \
+            local -a cleanup_args=(
+                --source-dir "$cleanup_source_dir" --context-dir "$context_dir"
                 --first-layer "$first_layer" --layer-count "$layer_count"
+            )
+            if [[ "$cleanup_source_dir" != "$source_dir" ]]; then
+                cleanup_args+=(--additional-source-dir "$source_dir")
+            fi
+            "$PYTHON" "$ROOT_DIR/scripts/cleanup_file_layers.py" "${cleanup_args[@]}"
         fi
         printf 'Image: %s\nData directory: %s\nModel-data layers: %s\n' \
             "$image" "$destination_dir" "$layer_count"

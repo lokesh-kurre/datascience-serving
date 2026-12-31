@@ -40,4 +40,6 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
-        run: make push-hf2hub
+        run: |
+          make pull-hf2local
+          make push-hf2hub

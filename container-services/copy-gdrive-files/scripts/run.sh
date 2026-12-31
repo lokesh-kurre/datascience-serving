@@ -3,11 +3,12 @@ set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)/scripts/container-common.sh"
 require_command "$PYTHON"
-require_command docker
-require_command gdown
 validate_local_cleanup
 validate_image_partitioning
 
+operation="${1:-run}"
+[[ $# -le 1 ]] || fail "Expected at most one operation."
+case "$operation" in run|build|pull-local) ;; *) fail "Unknown operation: $operation" ;; esac
 GDRIVE_FILE_ID="${GDRIVE_FILE_ID:-}"
 GDRIVE_FILE_NAME="${GDRIVE_FILE_NAME:-$GDRIVE_FILE_ID}"
 GDRIVE_IS_FOLDER="${GDRIVE_IS_FOLDER:-false}"
@@ -19,6 +20,25 @@ if [[ "$GDRIVE_FILE_NAME" == . || "$GDRIVE_FILE_NAME" == .. ||
     fail "GDRIVE_FILE_NAME must be a single filename without control characters."
 fi
 case "$GDRIVE_IS_FOLDER" in true|false) ;; *) fail "GDRIVE_IS_FOLDER must be true or false." ;; esac
+source_dir="${GDRIVE_LOCAL_DIR:-$BUILD_DIR/gdrive/$GDRIVE_FILE_ID}"
+[[ "$source_dir" == /* ]] || source_dir="$ROOT_DIR/$source_dir"
+if [[ "$operation" == pull-local ]]; then
+    require_command gdown
+    mkdir -p -- "$source_dir"
+    df -h "$source_dir" "$ROOT_DIR"
+    if [[ "$GDRIVE_IS_FOLDER" == true ]]; then
+        gdown --folder --output "$source_dir/" "$GDRIVE_FILE_ID"
+    else
+        gdown --output "$source_dir/$GDRIVE_FILE_NAME" "$GDRIVE_FILE_ID"
+    fi
+    df -h "$source_dir" "$ROOT_DIR"
+    printf 'Downloaded %s to %s\n' "$GDRIVE_FILE_ID" "$source_dir"
+    exit 0
+fi
+[[ -d "$source_dir" ]] ||
+    fail "GDRIVE_LOCAL_DIR does not exist. Run make pull-gdrive2local first."
+if [[ "$operation" == build ]]; then PUSH=false; fi
+require_command docker
 output_image="${GDRIVE_OUTPUT_IMAGE:-${DOCKERHUB_USERNAME:-}/test:$tag}"
 [[ -n "${DOCKERHUB_USERNAME:-}" || -n "${GDRIVE_OUTPUT_IMAGE:-}" ]] ||
     fail "DOCKERHUB_USERNAME or GDRIVE_OUTPUT_IMAGE is required."
@@ -28,14 +48,5 @@ mkdir -p -- "$GDRIVE_WORK_DIR"
 run_dir="$(mktemp -d "$GDRIVE_WORK_DIR/run.XXXXXX")"
 completed=false
 trap 'if [[ "${CLEANUP_LOCAL_FILES:-false}" == true && "$completed" == true ]]; then rm -rf -- "$run_dir"; fi' EXIT
-source_dir="$run_dir/model"
-mkdir -p -- "$source_dir"
-df -h "$GDRIVE_WORK_DIR" "$ROOT_DIR"
-if [[ "$GDRIVE_IS_FOLDER" == true ]]; then
-    gdown --folder --output "$source_dir/" "$GDRIVE_FILE_ID"
-else
-    gdown --output "$source_dir/$GDRIVE_FILE_NAME" "$GDRIVE_FILE_ID"
-fi
-df -h "$GDRIVE_WORK_DIR" "$ROOT_DIR"
 build_layered_image "$source_dir" "$run_dir/context" /data "$output_image" gdrive
 completed=true

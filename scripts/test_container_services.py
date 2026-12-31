@@ -42,6 +42,18 @@ if tool == "docker" and args[:2] == ["buildx", "build"]:
         for manifest in manifests
         for line in manifest.read_text().splitlines()
     ]
+    names = re.findall(r"from=(layer_[0-9]+),source=\\.,target=/layer", entry["dockerfile"])
+    contexts = dict(
+        args[index + 1].split("=", 1)
+        for index, value in enumerate(args) if value == "--build-context"
+    )
+    entry["named_contexts"] = contexts
+    if set(names) != set(contexts):
+        raise ValueError("Build contexts must match the selected Dockerfile layers")
+    for name, manifest in zip(names, manifests, strict=True):
+        for line in manifest.read_text().splitlines():
+            if not (Path(contexts[name]) / json.loads(line)).exists():
+                raise ValueError("A selected layer file is missing from its named context")
 if tool == "gdown":
     output = Path(args[args.index("--output") + 1])
     if "--folder" in args:
@@ -64,7 +76,7 @@ with Path(os.environ["TEST_LOG"]).open("a") as stream:
     stream.write(json.dumps(entry) + "\\n")
 if tool == "custom-python":
     os.execv(sys.executable, [sys.executable, *args])
-if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_DOCKER_FAIL"):
+if tool == "docker" and (args[:2] == ["buildx", "build"] or args[0] == "build") and os.environ.get("TEST_DOCKER_FAIL"):
     sys.exit(7)
 if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_FAIL_TAG_SUFFIX"):
     tag = args[args.index("--tag") + 1]
@@ -137,6 +149,7 @@ class ContainerServiceTests(unittest.TestCase):
             "EXTERNAL_SOURCE_IMAGE", "EXTERNAL_SOURCE_USERNAME", "SOURCE_ACCESS_TOKEN",
             "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "EXTERNAL_OUTPUT_IMAGE",
             "GDRIVE_FILE_ID", "GDRIVE_FILE_NAME", "GDRIVE_IS_FOLDER", "GDRIVE_OUTPUT_IMAGE",
+            "GDRIVE_LOCAL_DIR",
             "HF_OUTPUT_IMAGE", "TRITON_SRC", "TRITON_FULL_IMAGE", "TRITON_MIN_IMAGE",
             "TRITON_DOCKERFILE_DIR",
             "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL",
@@ -191,6 +204,10 @@ class ContainerServiceTests(unittest.TestCase):
     def test_gdrive_alias_packages_files_and_folders_under_data(self) -> None:
         for folder in ("false", "true"):
             with self.subTest(folder=folder):
+                downloads = self.run_make(
+                    "pull-gdrive2local", "GDRIVE_FILE_ID=drive-id",
+                    f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin",
+                )
                 entries = self.run_make(
                     "push-gdrive2hub", "GDRIVE_FILE_ID=drive-id",
                     f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin",
@@ -209,13 +226,15 @@ class ContainerServiceTests(unittest.TestCase):
                     self.assertIn(".cache/payload", build["paths"])
                 else:
                     self.assertEqual(build["paths"], ["my $file.bin"])
-                download = next(item for item in entries if item["tool"] == "gdown")
+                self.assertFalse(any(item["tool"] == "gdown" for item in entries))
+                download = next(item for item in downloads if item["tool"] == "gdown")
                 self.assertIn(str(self.root / "build/gdrive"), " ".join(download["args"]))
                 self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
 
     def test_gdrive_default_filename_with_workflow_cleanup_enabled(self) -> None:
         self.environment["CLEANUP_LOCAL_FILES"] = "true"
         self.environment["PARTITION_IMAGES"] = "false"
+        self.run_make("pull-gdrive2local", "GDRIVE_FILE_ID=drive-id")
         entries = self.run_make("push-gdrive2hub", "GDRIVE_FILE_ID=drive-id", "PUSH=false")
         build = next(
             item for item in entries
@@ -226,6 +245,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
 
     def test_hf_packaging_and_download_only_alias(self) -> None:
+        self.run_make("pull-hf2local", "HF_REPO=owner/model")
         entries = self.run_make(
             "push-hf2hub", "HF_REPO=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
         )
@@ -243,10 +263,27 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertEqual([item["tool"] for item in entries], ["hf"])
         self.assertTrue((self.root / "build/hf/model/weights.bin").is_file())
 
+    def test_hf_build_reuses_download_without_downloader(self) -> None:
+        self.run_make("pull-hf2local", "HF_REPO=owner/model")
+        (self.root / "bin/hf").unlink()
+        entries = self.run_make("build-hf-image", "HF_REPO=owner/model")
+        self.assertFalse(any(item["tool"] == "hf" for item in entries))
+        build = next(
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+        )
+        self.assertIn("weights.bin", build["paths"])
+        self.assertIn(".cache/payload", build["paths"])
+        self.assertNotIn(".cache/huggingface/metadata", build["paths"])
+        self.assertTrue((self.root / "build/hf/model/.cache/huggingface/metadata").is_file())
+        self.assertTrue((self.root / "build/hf/model/weights.bin").is_file())
+
     def test_local_defaults_retain_downloads_and_manifests(self) -> None:
+        self.run_make("pull-hf2local", "HF_REPO=owner/model")
         self.run_make("push-hf2hub", "HF_REPO=owner/model", "PUSH=false")
         run = next((self.root / "build/hf").glob("run.*"))
-        self.assertTrue((run / "model/weights.bin").exists())
+        self.assertTrue((run / "source/weights.bin").exists())
+        self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
     def test_hf_repository_from_env_and_explicit_override(self) -> None:
@@ -278,13 +315,15 @@ class ContainerServiceTests(unittest.TestCase):
         )
 
     def test_failed_build_retains_files_even_when_cleanup_enabled(self) -> None:
+        self.run_make("pull-hf2local", "HF_REPO=owner/model")
         self.environment["TEST_DOCKER_FAIL"] = "1"
         self.run_make(
             "push-hf2hub", "HF_REPO=owner/model", "PUSH=false",
             "CLEANUP_LOCAL_FILES=true", success=False,
         )
         run = next((self.root / "build/hf").glob("run.*"))
-        self.assertTrue((run / "model/weights.bin").exists())
+        self.assertTrue((run / "source/weights.bin").exists())
+        self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
     def test_service_specific_image_settings_are_independent(self) -> None:
@@ -335,6 +374,125 @@ class ContainerServiceTests(unittest.TestCase):
             if item["tool"] == "git" and "submodule" in item["args"]
         )
         self.assertEqual(update["args"][-1], "container-services/build-slim-tritonserver/extern/tritonserver")
+
+    def test_model_build_targets_load_locally_even_when_push_requested(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        for target, variables in (
+            ("build-hf-image", ["HF_REPO=owner/model"]),
+            ("build-gdrive-image", ["GDRIVE_FILE_ID=drive-id"]),
+            ("build-local-image", [
+                f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/offline:model",
+            ]),
+        ):
+            with self.subTest(target=target):
+                if target == "build-hf-image":
+                    self.run_make("pull-hf2local", *variables)
+                elif target == "build-gdrive-image":
+                    self.run_make("pull-gdrive2local", *variables)
+                entries = self.run_make(target, *variables, "PUSH=true")
+                build = next(
+                    item for item in entries
+                    if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+                )
+                self.assertIn("--load", build["args"])
+                self.assertNotIn("--push", build["args"])
+                self.assertFalse(any(item["tool"] in ("hf", "gdown") for item in entries))
+                self.assertFalse(any(
+                    item["tool"] == "docker" and item["args"][0] in ("login", "push")
+                    for item in entries
+                ))
+        self.assertTrue((source / "weights.bin").exists())
+
+    def test_gdrive_build_reuses_file_and_folder_without_downloader(self) -> None:
+        for folder in ("false", "true"):
+            downloads = self.run_make(
+                "pull-gdrive2local", f"GDRIVE_FILE_ID=drive-{folder}",
+                f"GDRIVE_IS_FOLDER={folder}",
+            )
+            self.assertEqual([item["tool"] for item in downloads], ["gdown"])
+        (self.root / "bin/gdown").unlink()
+        for folder in ("false", "true"):
+            with self.subTest(folder=folder):
+                entries = self.run_make(
+                    "build-gdrive-image", f"GDRIVE_FILE_ID=drive-{folder}",
+                    f"GDRIVE_IS_FOLDER={folder}",
+                )
+                self.assertFalse(any(item["tool"] == "gdown" for item in entries))
+                build = next(
+                    item for item in entries
+                    if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+                )
+                self.assertIn(
+                    "nested/config.json" if folder == "true" else "drive-false",
+                    build["paths"],
+                )
+
+    def test_missing_downloads_fail_without_starting_a_downloader(self) -> None:
+        for target, variables in (
+            ("build-hf-image", ["HF_REPO=owner/model"]),
+            ("push-hf2hub", ["HF_REPO=owner/model"]),
+            ("build-gdrive-image", ["GDRIVE_FILE_ID=drive-id"]),
+            ("push-gdrive2hub", ["GDRIVE_FILE_ID=drive-id"]),
+        ):
+            with self.subTest(target=target):
+                entries = self.run_make(target, *variables, success=False)
+                self.assertEqual(entries, [])
+
+    def test_hf_partition_cleanup_removes_source_and_filtered_hard_links(self) -> None:
+        source = self.root / "build/hf/model"
+        (source / ".cache/huggingface").mkdir(parents=True)
+        (source / ".cache/huggingface/metadata").write_text("retain")
+        for index in range(8):
+            (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
+        self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
+        self.run_make(
+            "build-hf-image", "HF_REPO=owner/model",
+            "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
+            "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
+        )
+        run = next((self.root / "build/hf").glob("run.*"))
+        remaining = [f"shard-{index}.bin" for index in range(3, 8)]
+        self.assertEqual(sorted(p.name for p in source.glob("*.bin")), remaining)
+        self.assertEqual(sorted(p.name for p in (run / "source").glob("*.bin")), remaining)
+        self.assertTrue((source / ".cache/huggingface/metadata").is_file())
+
+    def test_triton_build_target_builds_both_images_without_publishing(self) -> None:
+        for variables in ([], ["SOURCE_ACCESS_TOKEN="]):
+            with self.subTest(variables=variables):
+                entries = self.run_make(
+                    "build-triton-image", "TRITON_ACTION=build-and-push", *variables,
+                )
+                builds = [
+                    item for item in entries
+                    if item["tool"] == "docker" and item["args"][0] == "build"
+                ]
+                self.assertEqual(len(builds), 2)
+                base = builds[0]["args"][builds[0]["args"].index("-t") + 1]
+                self.assertIn(f"BASE_IMAGE={base}", builds[1]["args"])
+                self.assertFalse(any(
+                    item["tool"] == "docker" and item["args"][0] == "push"
+                    for item in entries
+                ))
+                logins = [
+                    item for item in entries
+                    if item["tool"] == "docker" and item["args"][0] == "login"
+                ]
+                self.assertEqual(
+                    [item["args"][1] for item in logins], ["nvcr.io"] if not variables else [],
+                )
+
+    def test_triton_build_failure_stops_before_wrapper(self) -> None:
+        self.environment["TEST_DOCKER_FAIL"] = "1"
+        entries = self.run_make("build-triton-image", success=False)
+        builds = [
+            item for item in entries if item["tool"] == "docker" and item["args"][0] == "build"
+        ]
+        self.assertEqual(len(builds), 1)
+        self.assertFalse(any(
+            item["tool"] == "docker" and item["args"][0] == "push" for item in entries
+        ))
 
     def test_triton_compose_honors_shared_python_override(self) -> None:
         entries = self.run_make("push-triton2hub", "TRITON_ACTION=compose", "PYTHON=custom-python")
@@ -388,6 +546,15 @@ class ContainerServiceTests(unittest.TestCase):
         )
         self.assertEqual([len(item["paths"]) for item in builds], [3, 3, 2])
         self.assertEqual(
+            [sorted(item["named_contexts"]) for item in builds],
+            [
+                ["layer_00", "layer_01", "layer_02"],
+                ["layer_03", "layer_04", "layer_05"],
+                ["layer_06", "layer_07"],
+            ],
+        )
+        self.assertTrue(all("!layers/" not in item["dockerignore"] for item in builds))
+        self.assertEqual(
             sorted(name for item in builds for name in item["paths"]),
             [f"shard-{index}.bin" for index in range(8)],
         )
@@ -411,6 +578,8 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertEqual(len(builds), 1)
         self.assertIn("envuser/test:model-A", builds[0]["args"])
         self.assertIn("--load", builds[0]["args"])
+        self.assertEqual(sorted(builds[0]["named_contexts"]), ["layer_00"])
+        self.assertNotIn("!layers/", builds[0]["dockerignore"])
         self.assertTrue((source / "weights.bin").exists())
 
     def test_partition_failure_deletes_only_completed_image_sources(self) -> None:

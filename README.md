@@ -48,34 +48,43 @@ Run commands from the repository root. Image names below use your configured
 
 | Target | Result |
 | --- | --- |
-| `push-hf2hub` | `USER/test:<model-basename>`, files in `/hf_hub/<model-basename>` |
+| `build-hf-image` / `push-hf2hub` | `USER/test:<model-basename>`, files in `/hf_hub/<model-basename>` |
 | `pull-hf2local` | Download only, to `build/hf/<model-basename>` |
-| `push-gdrive2hub` | `USER/test:gdrive-<file-ID>`, files in `/data` |
-| `push-local2hub` | Package an existing folder into the required `LOCAL_OUTPUT_IMAGE` |
+| `build-gdrive-image` / `push-gdrive2hub` | `USER/test:gdrive-<file-ID>`, files in `/data` |
+| `pull-gdrive2local` | Download only, to `build/gdrive/<file-ID>` |
+| `build-local-image` / `push-local2hub` | Package an existing folder into the required `LOCAL_OUTPUT_IMAGE` |
 | `push-external2hub` | `USER/external:<last-image-name>-<version>`, all platforms |
-| `push-triton2hub` | Update Triton sources, build and push slim and wrapper images |
+| `build-triton-image` / `push-triton2hub` | Update Triton sources and build slim and wrapper images |
 
 ```bash
+make pull-hf2local HF_REPO=google-bert/bert-base-uncased
+make build-hf-image HF_REPO=google-bert/bert-base-uncased
 make push-hf2hub HF_REPO=google-bert/bert-base-uncased
-make pull-hf2local
+make pull-gdrive2local GDRIVE_FILE_ID=your-file-id GDRIVE_IS_FOLDER=true
 make push-gdrive2hub GDRIVE_FILE_ID=your-file-id GDRIVE_IS_FOLDER=true
 make push-local2hub LOCAL_SOURCE_DIR=/path/to/models LOCAL_OUTPUT_IMAGE=your-user/test:model-A
 make push-external2hub EXTERNAL_SOURCE_IMAGE=ghcr.io/owner/image:latest
 make push-triton2hub TRITON_TAG=24.05
 ```
 
+`build-*-image` commands never publish images, even if `PUSH=true` is configured.
+HF and Drive build/push commands package existing local downloads without invoking
+`hf` or `gdown`. Run the matching pull command first; missing or empty sources fail
+instead of triggering another download. Triton builds both images locally without Docker Hub login.
+There is no external build target: external images are mirrored, not rebuilt.
+
 Use `make help` for the root targets. Service Makefiles can also be
 called directly with `make -C container-services/<service> <target>`.
-`pull-hf2local` and `push-hf2hub` read `HF_REPO` from `.env` when no command-line
-value is supplied.
+`pull-hf2local`, `build-hf-image`, and `push-hf2hub` read `HF_REPO` from `.env`
+when no command-line value is supplied.
 
 ## Model Images
 
-These settings apply to `push-hf2hub`, `push-gdrive2hub`, and `push-local2hub`:
+These settings apply to HF, Google Drive, and offline model-image commands:
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `PUSH` | `true` | Push images; `false` loads them locally |
+| `PUSH` | `true` | Push images; `false` loads them locally; build targets force `false` |
 | `CLEANUP_LOCAL_FILES` | `false` | Delete packaged source files and staging after successful build/push |
 | `LAYER_BYTES` | `20000000000` | Maximum file-data bytes per model layer |
 | `PARTITION_IMAGES` | `false` | Split model layers across sequenced images |
@@ -83,7 +92,8 @@ These settings apply to `push-hf2hub`, `push-gdrive2hub`, and `push-local2hub`:
 | `BUILD_DIR` | Root `build/` | Downloads, staging, generated Dockerfiles, and temporary files |
 
 Override names with `HF_OUTPUT_IMAGE`, `GDRIVE_OUTPUT_IMAGE`, or `LOCAL_OUTPUT_IMAGE`
-for offline files. `HF_LOCAL_DIR` changes the download-only location.
+for offline files. `HF_LOCAL_DIR` and `GDRIVE_LOCAL_DIR` select the persistent
+download directories used by both pull and build/push commands.
 Repositories with the same basename share this default local folder; override
 `HF_LOCAL_DIR` to keep them separate. Existing downloads are not moved automatically.
 HF images also use the basename under `/hf_hub`; `HF_MODEL` contains that basename.
@@ -99,8 +109,16 @@ Downloads finish before grouping. The helpers create JSON-lines
 another raw-data copy and requires source and staging on the **same filesystem**.
 Each file is copied once into its final destination using read-only BuildKit
 mounts; no archive extraction or runtime merging is required for a single image.
-Hugging Face download metadata under `.cache/huggingface` is excluded; Google
-Drive cache files are preserved.
+The main build context includes only manifests and the generated Dockerfile,
+not model payloads or the rest of `build/`. Each selected layer is supplied as a
+separate named BuildKit context and bind-mounted into its copy step. Named
+contexts still transfer model bytes to the builder; they are not direct host
+filesystem mounts or a guarantee of faster builds.
+Hugging Face download metadata under `.cache/huggingface` is excluded from images
+but retained locally, including when cleanup is enabled. `HF_XET_CACHE` is a
+persistent download cache; builds do not create a per-run Xet cache. Unique
+`run.*` directories isolate generated build contexts and hard-linked staging;
+they are not download directories. Google Drive cache files are included.
 
 Files larger than `LAYER_BYTES`, symlinks, and empty sources are rejected.
 The limit measures file data, not compressed registry blob size. Disk capacity
@@ -159,7 +177,8 @@ make push-triton2hub TRITON_ACTION=build TRITON_BACKENDS='python onnxruntime' TR
 make push-triton2hub TRITON_ACTION=build-fastapi-wrapper
 ```
 
-`TRITON_ACTION` defaults to `build-and-push`. Other actions include `push-minimal`,
+`TRITON_ACTION` defaults to `build-and-push`. `build-triton-image` builds both images
+without publishing. Other actions include `push-minimal`,
 `push-fastapi-wrapper`, and `help`. `compose` generates
 `build/docker/Dockerfile.compose`; `build` builds the slim
 image. Override names with `TRITON_OUTPUT_IMAGE` and `TRITON_WRAPPER_IMAGE`.

@@ -25,9 +25,9 @@ DOCKERHUB_TOKEN ?=
 
 .EXPORT_ALL_VARIABLES:
 
-.PHONY: help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-and-push update-submodule run
+.PHONY: help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-triton-image build-and-push update-submodule run
 
-help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-and-push update-submodule:
+help info compose build push-minimal build-fastapi-wrapper push-fastapi-wrapper build-triton-image build-and-push update-submodule:
 	@bash "$(TRITON_RUNNER)" "$@"
 
 run:

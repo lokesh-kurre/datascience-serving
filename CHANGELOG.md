@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `pull-gdrive2local` and `GDRIVE_LOCAL_DIR` for persistent Google Drive downloads.
+- Build-only commands: `build-hf-image`, `build-gdrive-image`, `build-local-image`,
+  and `build-triton-image`. Images are loaded/built locally without publication.
 - Shared service Makefiles and Bash runners for external images, Google Drive,
   Hugging Face, offline files, and slim Triton builds.
 - `sample.env` documenting all supported configuration settings with empty
@@ -21,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Model builds use metadata-only main contexts and separate named BuildKit
+  contexts for selected layers, keeping model payloads out of the main context.
 - HF local downloads and image directories use the model basename:
   `build/hf/<model-basename>` and `/hf_hub/<model-basename>`. The full `HF_REPO`
   is still used to download from Hugging Face.
@@ -40,6 +45,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- HF and Google Drive build/push commands reuse local downloads instead of
+  downloading into a fresh run directory. Workflows pull explicitly before pushing.
+- HF download metadata and Xet cache remain local; images exclude download
+  metadata, and cleanup removes all packaged hard links after successful export.
 - HF commands read `HF_REPO` from the root `.env`, including download-only runs
   without command-line repository arguments.
 - Triton composition honors the shared `PYTHON` interpreter setting.

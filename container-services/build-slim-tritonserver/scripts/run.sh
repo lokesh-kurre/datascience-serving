@@ -94,10 +94,13 @@ update_submodule() {
     git -C "$TRITON_SRC" fetch origin "r$TRITON_TAG"
     git -C "$TRITON_SRC" checkout --detach FETCH_HEAD
 }
-login() {
+login_source() {
     if [[ -n "${SOURCE_ACCESS_TOKEN:-}" ]]; then
         printf '%s' "$SOURCE_ACCESS_TOKEN" | docker login nvcr.io --username '$oauthtoken' --password-stdin
     fi
+}
+login() {
+    login_source
     if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
         [[ -n "$DOCKERHUB_USERNAME" ]] || fail "DOCKERHUB_USERNAME is required for Docker Hub login."
         printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
@@ -112,8 +115,9 @@ case "$operation" in
         cat <<'EOF'
 Usage: make -C container-services/build-slim-tritonserver [target] [VARIABLE=value ...]
 Root entry point: make push-triton2hub TRITON_ACTION=<target>
+Build only: make build-triton-image
 Targets: help info compose build push-minimal build-fastapi-wrapper
-         push-fastapi-wrapper build-and-push update-submodule
+         push-fastapi-wrapper build-triton-image build-and-push update-submodule
 Configuration: TRITON_TAG PYTHON DOCKERHUB_USERNAME TRITON_BACKENDS TRITON_REPOAGENTS TRITON_ENABLE_GPU
   BUILD_DIR TRITON_DOCKERFILE_DIR TRITON_SRC TRITON_FULL_IMAGE TRITON_MIN_IMAGE
   TRITON_OUTPUT_IMAGE TRITON_WRAPPER_IMAGE TRITON_SKIP_PULL TRITON_VERBOSE
@@ -127,17 +131,17 @@ EOF
     build-fastapi-wrapper) validate; build_wrapper ;;
     push-fastapi-wrapper) validate; build_wrapper; docker push "$TRITON_WRAPPER_IMAGE" ;;
     update-submodule) validate; update_submodule ;;
-    build-and-push)
+    build-triton-image|build-and-push)
         validate
         require_command git
         require_command "$PYTHON"
         require_command docker
         update_submodule
-        login
+        if [[ "$operation" == build-and-push ]]; then login; else login_source; fi
         build
-        docker push "$TRITON_OUTPUT_IMAGE"
+        if [[ "$operation" == build-and-push ]]; then docker push "$TRITON_OUTPUT_IMAGE"; fi
         build_wrapper
-        docker push "$TRITON_WRAPPER_IMAGE"
+        if [[ "$operation" == build-and-push ]]; then docker push "$TRITON_WRAPPER_IMAGE"; fi
         ;;
     *) fail "Unknown operation: $operation" ;;
 esac

@@ -55,14 +55,11 @@ def create_dockerfile(
             raise ValueError("An hf_hub destination must include a model identifier")
         hf_model = "/".join(model_parts)
         dockerfile.append("ENV HF_MODEL=" + json.dumps(hf_model).replace("$", "\\$"))
-    ignore_patterns = ["*", "!layers/"]
+    ignore_patterns = ["*"]
     for index, manifest in enumerate(manifests, first_layer):
-        layer_name = f"layers/{index:04d}"
-        ignore_patterns.extend(
-            [f"!{manifest.name}", f"!{layer_name}/", f"!{layer_name}/**"]
-        )
+        ignore_patterns.append(f"!{manifest.name}")
         dockerfile.append(
-            f"RUN --mount=type=bind,source={layer_name},target=/layer "
+            f"RUN --mount=type=bind,from=layer_{index:02d},source=.,target=/layer "
             f"--mount=type=bind,source={manifest.name},target=/layer.txt "
             "python - <<'PY'\n"
             "import json, os, shutil\n"

@@ -20,14 +20,18 @@ LAYER_BYTES ?= 20000000000
 
 .EXPORT_ALL_VARIABLES:
 
-.PHONY: help run pull-local
+.PHONY: help run pull-local build-hf-image
 help:
 	@echo "make push-hf2hub HF_REPO=google-bert/bert-base-uncased"
-	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE HF_WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
+	@echo "Build only: make build-hf-image (existing HF_LOCAL_DIR; no download or publishing)"
+	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE HF_LOCAL_DIR HF_WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
 	@echo "Download only: make pull-hf2local HF_REPO=owner/model HF_LOCAL_DIR=/path/to/files"
 
 run:
 	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh"
+
+build-hf-image:
+	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh" build
 
 pull-local:
 	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh" pull-local
