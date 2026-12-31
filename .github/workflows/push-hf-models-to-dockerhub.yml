@@ -29,9 +29,6 @@ jobs:
         run: |
           python -m pip install --no-cache-dir --progress-bar=off huggingface_hub
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
       - name: Copy Hugging Face Model
         env:
           HF_REPO: ${{ inputs.repo_id }}

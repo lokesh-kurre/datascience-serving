@@ -16,7 +16,7 @@ CHANGELOG.md             Change history
 
 ## Setup
 
-Use Bash, Make, Python 3.10+, and Docker. Model-image builds require Docker Buildx.
+Use Bash, Make, Python 3.10+, and Docker.
 Install `huggingface_hub` (the `hf` CLI) for Hugging Face downloads, `gdown` for
 Google Drive, and Skopeo for external image mirroring. Triton builds also require
 Git, access to NGC, and sufficient disk space.
@@ -87,11 +87,11 @@ These settings apply to HF, Google Drive, and offline model-image commands:
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `PUSH` | `true` | Push images; `false` loads them locally; build targets force `false` |
-| `CLEANUP_LOCAL_FILES` | `false` | Delete packaged source files and staging after successful build/push |
+| `CLEANUP_LOCAL_FILES` | `false` | Delete original files immediately after each file is moved into a container |
 | `LAYER_BYTES` | `20000000000` | Maximum file-data bytes per model layer |
 | `PARTITION_IMAGES` | `false` | Split model layers across sequenced images |
 | `LAYERS_PER_IMAGE` | `3` | Maximum model-data layers per partitioned image |
-| `BUILD_DIR` | Root `build/` | Downloads, staging, generated Dockerfiles, and temporary files |
+| `BUILD_DIR` | Root `build/` | Downloads, staging, manifests, and temporary files |
 
 Override names with `HF_OUTPUT_IMAGE`, `GDRIVE_OUTPUT_IMAGE`, or `LOCAL_OUTPUT_IMAGE`
 for offline files. `HF_LOCAL_DIR` and `GDRIVE_LOCAL_DIR` select the persistent
@@ -112,41 +112,34 @@ in their local source directories. A lock prevents concurrent builds from
 overwriting the same workspace; overlapping sources, symlinks, and unowned
 generated paths are rejected.
 
-Each workspace retains `Dockerfile` for a combined image, or `Dockerfile.00`,
-`Dockerfile.01`, etc. for partitioned images. Builds print each Dockerfile and its
-selected manifests and report included paths during copy steps. Docker may display
-cached steps without rerunning their copy logs. Workflows print disk capacity
-before each Make command.
-Operational steps print their purpose and quoted command before executing,
-including disk checks, downloads, grouping, Dockerfile generation, builds, and cleanup.
-Authentication commands and tokens are not printed.
-Cleanup removes packaged data, not these saved Dockerfiles. The next build
-replaces previous generated files. Old `run.*` folders are not deleted automatically.
-
-Downloads finish before grouping. The helpers create JSON-lines
-`layer-XX.txt` manifests and a generated Dockerfile. Hard-linked staging avoids
-another raw-data copy and requires source and staging on the **same filesystem**.
-Each file is copied once into its final destination using read-only BuildKit
-mounts; no archive extraction or runtime merging is required for a single image.
-The main build context includes only manifests and the generated Dockerfile,
-not model payloads or the rest of `build/`. Each selected layer is supplied as a
-separate named BuildKit context and bind-mounted into its copy step. Named
-contexts still transfer model bytes to the builder; they are not direct host
-filesystem mounts or a guarantee of faster builds.
+Downloads finish before grouping. The helpers create JSON-lines `layer-XX.txt`
+manifests and hard-linked staging, which requires source and staging on the
+**same filesystem**. Each layer runs in a container with host bind mounts and
+is committed before the next layer. With cleanup enabled, each file is moved
+into the container and its remaining source links are deleted immediately.
+Otherwise files are copied and retained. Moves, copies, and deletions are logged.
+The final image contains all files directly in the destination directory; no
+Dockerfile, model build context, or runtime merging is required.
 Hugging Face download metadata under `.cache/huggingface` is excluded from images
 but retained locally, including when cleanup is enabled. `HF_XET_CACHE` is a
 persistent download cache; builds do not create a per-run Xet cache.
 Google Drive cache files are included.
 
 Files larger than `LAYER_BYTES`, symlinks, and empty sources are rejected.
-The limit measures file data, not compressed registry blob size. Disk capacity
-is printed during the operation; downloads, Docker snapshots, and image exports
-still require space. Cleanup does not remove Docker images or build cache.
+The limit measures file data, not compressed registry blob size. Docker must
+have access to the local workspace and downloads through bind mounts.
+Workflows print disk capacity before each Make command. Authentication
+commands and tokens are not printed.
 
-**Cleanup deletes original source files.** It runs only after successful image
-export, including pushing when enabled, never during BuildKit copy steps.
-Failed builds retain their inputs. GitHub Actions sets cleanup to `true` and
-partitioning to `false`; local Make defaults retain files.
+**Cleanup deletes original files before the build or push succeeds.**
+Cross-filesystem moves copy before deleting, and Docker commits and pushes may
+need additional disk space. This is not a one-copy peak guarantee. If a move,
+commit, or push fails, already moved source files are not restored automatically.
+The workspace's `.commit-build.json` records the last committed image and the
+current container for manual recovery; the container and intermediate images
+are retained. Recover the files or redownload them, then remove the state file
+before rebuilding. A failed push leaves the final image locally. HF download
+metadata and any Xet cache are not removed.
 
 ### Offline Partitioning
 
@@ -161,9 +154,9 @@ With eight suitably sized layers totaling 150 GB, this produces
 Each part contains only its assigned files in the same destination folder;
 collect files from **all parts** for a complete dataset.
 
-With cleanup enabled, each successful part is cleaned before the next build.
-If a later part fails, earlier parts remain pushed and their sources are already
-deleted. There is no automatic resume; retain sources for repeatable offline runs.
+With cleanup enabled, files are deleted as each layer is moved, before its
+image is committed or pushed. If a later part fails, earlier parts may already
+be pushed. There is no automatic resume; retain sources for repeatable offline runs.
 
 ## External Images
 
@@ -212,5 +205,5 @@ secret. Use `HF_TOKEN` for gated Hugging Face models and `SOURCE_ACCESS_TOKEN`
 for private registries/NGC. Prefer secrets over manual token inputs, which are
 not automatically masked and may appear in run metadata.
 
-Run `make test` for layer-generation, cleanup, and service-orchestration tests.
+Run `make test` for layer preparation, commit, and service-orchestration tests.
 See [CHANGELOG.md](CHANGELOG.md) for changes.

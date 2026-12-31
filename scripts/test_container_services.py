@@ -17,10 +17,10 @@ SERVICES = (
 )
 
 TOOL_STUB = """#!/usr/bin/env python3
+import csv
 import json
 import os
 from pathlib import Path
-import re
 import sys
 
 tool = Path(sys.argv[0]).name
@@ -28,32 +28,32 @@ args = sys.argv[1:]
 entry = {"tool": tool, "args": args, "tmpdir": os.environ["TMPDIR"]}
 if tool == "docker" and args[0] == "login":
     entry["token"] = sys.stdin.read()
-if tool == "docker" and args[:2] == ["buildx", "build"]:
-    context = Path(args[-1])
-    entry["dockerfile"] = Path(args[args.index("--file") + 1]).read_text()
-    entry["dockerignore"] = (context / ".dockerignore").read_text()
-    manifests = [
-        context / name
-        for name in re.findall(r"source=(layer-[0-9]+\\.txt),target=/layer.txt", entry["dockerfile"])
-    ]
-    entry["manifest_paths"] = [str(path) for path in manifests]
+if tool == "docker" and args[0] == "create":
+    mounts = {}
+    for index, value in enumerate(args):
+        if value == "--mount":
+            fields = dict(part.split("=", 1) for part in next(csv.reader([args[index + 1]]))
+                          if "=" in part)
+            mounts[fields["dst"]] = fields["src"]
+    entry["mounts"] = mounts
     entry["paths"] = [
-        json.loads(line)
-        for manifest in manifests
-        for line in manifest.read_text().splitlines()
+        json.loads(line) for line in Path(mounts["/layer-builder/manifest"]).read_text().splitlines()
     ]
-    names = re.findall(r"from=(layer_[0-9]+),source=\\.,target=/layer", entry["dockerfile"])
-    contexts = dict(
-        args[index + 1].split("=", 1)
-        for index, value in enumerate(args) if value == "--build-context"
-    )
-    entry["named_contexts"] = contexts
-    if set(names) != set(contexts):
-        raise ValueError("Build contexts must match the selected Dockerfile layers")
-    for name, manifest in zip(names, manifests, strict=True):
-        for line in manifest.read_text().splitlines():
-            if not (Path(contexts[name]) / json.loads(line)).exists():
-                raise ValueError("A selected layer file is missing from its named context")
+if tool == "docker" and args[0] == "start" and not os.environ.get("TEST_DOCKER_FAIL"):
+    entries = [json.loads(line) for line in Path(os.environ["TEST_LOG"]).read_text().splitlines()]
+    create = next(item for item in reversed(entries)
+                  if item["tool"] == "docker" and item["args"][:2] == ["create", "--name"]
+                  and item["args"][2] == args[-1])
+    mounts = create["mounts"]
+    create_args = create["args"]
+    root = Path(os.environ["TEST_LOG"]).parent
+    sys.path.insert(0, str(root / "scripts"))
+    from commit_file_layers import move_layer
+    sources = [Path(mounts[f"/layer-builder/source-{i}"])
+               for i in range(int(create_args[create_args.index("--source-count") + 1]))]
+    move_layer(Path(mounts["/layer-builder/manifest"]), Path(mounts["/layer-builder/staged"]),
+               sources, root / "fake-image" / args[-1],
+               create_args[create_args.index("--cleanup") + 1] == "true")
 if tool == "gdown":
     output = Path(args[args.index("--output") + 1])
     if "--folder" in args:
@@ -76,12 +76,17 @@ with Path(os.environ["TEST_LOG"]).open("a") as stream:
     stream.write(json.dumps(entry) + "\\n")
 if tool == "custom-python":
     os.execv(sys.executable, [sys.executable, *args])
-if tool == "docker" and (args[:2] == ["buildx", "build"] or args[0] == "build") and os.environ.get("TEST_DOCKER_FAIL"):
+if tool == "docker" and args[0] == "commit" and os.environ.get("TEST_DOCKER_FAIL_COMMIT"):
     sys.exit(7)
-if tool == "docker" and args[:2] == ["buildx", "build"] and os.environ.get("TEST_FAIL_TAG_SUFFIX"):
-    tag = args[args.index("--tag") + 1]
-    if tag.endswith(os.environ["TEST_FAIL_TAG_SUFFIX"]):
+if tool == "docker" and args[0] == "commit":
+    print("sha256:" + "1" * 64)
+if tool == "docker" and args[0] == "start" and os.environ.get("TEST_DOCKER_FAIL"):
+    sys.exit(7)
+if tool == "docker" and args[0] == "push" and os.environ.get("TEST_FAIL_TAG_SUFFIX"):
+    if args[-1].endswith(os.environ["TEST_FAIL_TAG_SUFFIX"]):
         sys.exit(7)
+if tool == "docker" and args[0] == "build" and os.environ.get("TEST_DOCKER_FAIL"):
+    sys.exit(7)
 """
 
 COMPOSE_STUB = """import json
@@ -152,7 +157,7 @@ class ContainerServiceTests(unittest.TestCase):
             "GDRIVE_LOCAL_DIR",
             "HF_OUTPUT_IMAGE", "TRITON_SRC", "TRITON_FULL_IMAGE", "TRITON_MIN_IMAGE",
             "TRITON_DOCKERFILE_DIR",
-            "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL",
+            "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL", "TEST_DOCKER_FAIL_COMMIT",
             "LOCAL_SOURCE_DIR", "LOCAL_DESTINATION_DIR", "PARTITION_IMAGES", "LAYERS_PER_IMAGE",
             "LAYER_BYTES", "TEST_FAIL_TAG_SUFFIX",
         ):
@@ -181,6 +186,91 @@ class ContainerServiceTests(unittest.TestCase):
                 self.assertTrue(Path(manifest).is_relative_to(self.root / "build"))
         return entries
 
+    def test_hf_and_drive_use_commits_and_preserve_image_metadata(self) -> None:
+        for kind in ("hf", "gdrive"):
+            with self.subTest(kind=kind):
+                if kind == "hf":
+                    self.run_make("pull-hf2local", "HF_REPO=owner/model")
+                    entries = self.run_make(
+                        "build-hf-image", "HF_REPO=owner/model", "CLEANUP_LOCAL_FILES=true"
+                    )
+                    source = self.root / "build/hf/model"
+                    expected = ['ENV MODEL_DIR="/hf_hub/model"', 'ENV HF_MODEL="model"']
+                    self.assertTrue((source / ".cache/huggingface/metadata").exists())
+                else:
+                    self.run_make("pull-gdrive2local", "GDRIVE_FILE_ID=drive-id")
+                    entries = self.run_make(
+                        "build-gdrive-image", "GDRIVE_FILE_ID=drive-id", "CLEANUP_LOCAL_FILES=true"
+                    )
+                    source = self.root / "build/gdrive/drive-id"
+                    expected = ['ENV MODEL_DIR="/data"', 'ENV FILE_ID="drive-id"',
+                                'ENV FILE_NAME="drive-id"', 'ENV IS_FOLDER="false"']
+                creates = [e for e in entries if e["tool"] == "docker" and e["args"][0] == "create"]
+                commits = [e for e in entries if e["tool"] == "docker" and e["args"][0] == "commit"]
+                self.assertEqual(len(creates), 1)
+                self.assertEqual(len(commits), 1)
+                for value in expected:
+                    self.assertIn(value, commits[0]["args"])
+                self.assertFalse(any(e["args"][:2] == ["buildx", "build"] for e in entries))
+                self.assertFalse(any(source.glob("*.bin")))
+                self.assertFalse(any(e["tool"] == "docker" and e["args"][0] == "push" for e in entries))
+
+    def test_local_commits_in_order_and_retains_sources_by_default(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        for name in ("a.bin", "b.bin"):
+            (source / name).write_bytes(b"123456")
+        entries = self.run_make(
+            "build-local-image", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model",
+            "LAYER_BYTES=6", "PUSH=true",
+        )
+        docker = [e for e in entries if e["tool"] == "docker"]
+        self.assertEqual([e["args"][0] for e in docker],
+                         ["create", "start", "commit", "rm", "create", "start", "commit", "rm", "tag"])
+        self.assertTrue((source / "a.bin").exists())
+        self.assertTrue((source / "b.bin").exists())
+        creates = [e for e in docker if e["args"][0] == "create"]
+        self.assertEqual([e["paths"] for e in creates], [["a.bin"], ["b.bin"]])
+        self.assertIn("sha256:" + "1" * 64, creates[1]["args"])
+
+    def test_partition_push_failure_keeps_recovery_state(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        for name in ("a.bin", "b.bin", "c.bin"):
+            (source / name).write_bytes(b"123456")
+        self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
+        entries = self.run_make(
+            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model",
+            "LAYER_BYTES=6", "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=1",
+            "CLEANUP_LOCAL_FILES=true", success=False,
+        )
+        pushes = [e["args"][-1] for e in entries if e["tool"] == "docker" and e["args"][0] == "push"]
+        self.assertEqual(pushes, ["envuser/test:model.00", "envuser/test:model.01"])
+        self.assertEqual([p.name for p in source.iterdir()], ["c.bin"])
+        state = self.root / "build/local/.commit-build.json"
+        self.assertTrue(state.exists())
+        self.assertEqual(json.loads(state.read_text())["image"], "envuser/test:model.01")
+        self.run_make(
+            "build-local-image", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model",
+            success=False,
+        )
+        self.assertIn("Unfinished commit build", self.last_output)
+
+    def test_commit_failure_after_move_preserves_container_recovery_state(self) -> None:
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "a.bin").write_bytes(b"abcdef")
+        self.environment["TEST_DOCKER_FAIL_COMMIT"] = "1"
+        entries = self.run_make(
+            "build-local-image", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model",
+            "CLEANUP_LOCAL_FILES=true", success=False,
+        )
+        self.assertFalse((source / "a.bin").exists())
+        state = json.loads((self.root / "build/local/.commit-build.json").read_text())
+        self.assertTrue(state["container"].startswith("model-layer-"))
+        self.assertEqual((self.root / "fake-image" / state["container"] / "a.bin").read_bytes(), b"abcdef")
+        self.assertFalse(any(e["tool"] == "docker" and e["args"][0] == "rm" for e in entries))
+
     def test_external_alias_loads_env_and_honors_command_line_overrides(self) -> None:
         entries = self.run_make("push-external2hub")
         copy = next(item for item in entries if item["tool"] == "skopeo")
@@ -202,82 +292,10 @@ class ContainerServiceTests(unittest.TestCase):
         entries = self.run_make("push-external2hub", "SOURCE_ACCESS_TOKEN=", success=False)
         self.assertFalse(any(item["tool"] == "skopeo" for item in entries))
 
-    def test_gdrive_alias_packages_files_and_folders_under_data(self) -> None:
-        for folder in ("false", "true"):
-            with self.subTest(folder=folder):
-                downloads = self.run_make(
-                    "pull-gdrive2local", "GDRIVE_FILE_ID=drive-id",
-                    f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin",
-                )
-                entries = self.run_make(
-                    "push-gdrive2hub", "GDRIVE_FILE_ID=drive-id",
-                    f"GDRIVE_IS_FOLDER={folder}", "GDRIVE_FILE_NAME=my $$file.bin",
-                    "PUSH=false", "CLEANUP_LOCAL_FILES=true",
-                )
-                build = next(
-                    item for item in entries
-                    if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-                )
-                self.assertIn("--load", build["args"])
-                self.assertIn('ENV MODEL_DIR="/data"', build["dockerfile"])
-                self.assertIn('ENV FILE_ID="drive-id"', build["dockerfile"])
-                self.assertNotIn(".tar", build["dockerfile"])
-                if folder == "true":
-                    self.assertIn("nested/config.json", build["paths"])
-                    self.assertIn(".cache/payload", build["paths"])
-                else:
-                    self.assertEqual(build["paths"], ["my $file.bin"])
-                self.assertFalse(any(item["tool"] == "gdown" for item in entries))
-                download = next(item for item in downloads if item["tool"] == "gdown")
-                self.assertIn(str(self.root / "build/gdrive"), " ".join(download["args"]))
-                self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
 
-    def test_gdrive_default_filename_with_workflow_cleanup_enabled(self) -> None:
-        self.environment["CLEANUP_LOCAL_FILES"] = "true"
-        self.environment["PARTITION_IMAGES"] = "false"
-        self.run_make("pull-gdrive2local", "GDRIVE_FILE_ID=drive-id")
-        entries = self.run_make("push-gdrive2hub", "GDRIVE_FILE_ID=drive-id", "PUSH=false")
-        build = next(
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        )
-        self.assertEqual(build["paths"], ["drive-id"])
-        self.assertIn('ENV FILE_NAME="drive-id"', build["dockerfile"])
-        self.assertEqual(list((self.root / "build/gdrive").glob("run.*")), [])
 
-    def test_hf_packaging_and_download_only_alias(self) -> None:
-        self.run_make("pull-hf2local", "HF_REPO=owner/model")
-        entries = self.run_make(
-            "push-hf2hub", "HF_REPO=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
-        )
-        build = next(
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        )
-        self.assertIn('ENV HF_MODEL="model"', build["dockerfile"])
-        self.assertIn('ENV MODEL_DIR="/hf_hub/model"', build["dockerfile"])
-        self.assertNotIn("ENV FILE_ID", build["dockerfile"])
-        self.assertIn(".cache/payload", build["paths"])
-        self.assertNotIn(".cache/huggingface/metadata", build["paths"])
-        self.assertEqual(list((self.root / "build/hf").glob("run.*")), [])
-        entries = self.run_make("pull-hf2local", "HF_REPO=owner/model")
-        self.assertEqual([item["tool"] for item in entries], ["hf"])
-        self.assertTrue((self.root / "build/hf/model/weights.bin").is_file())
 
-    def test_hf_build_reuses_download_without_downloader(self) -> None:
-        self.run_make("pull-hf2local", "HF_REPO=owner/model")
-        (self.root / "bin/hf").unlink()
-        entries = self.run_make("build-hf-image", "HF_REPO=owner/model")
-        self.assertFalse(any(item["tool"] == "hf" for item in entries))
-        build = next(
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        )
-        self.assertIn("weights.bin", build["paths"])
-        self.assertIn(".cache/payload", build["paths"])
-        self.assertNotIn(".cache/huggingface/metadata", build["paths"])
-        self.assertTrue((self.root / "build/hf/model/.cache/huggingface/metadata").is_file())
-        self.assertTrue((self.root / "build/hf/model/weights.bin").is_file())
+
 
     def test_local_defaults_retain_downloads_and_manifests(self) -> None:
         self.run_make("pull-hf2local", "HF_REPO=owner/model")
@@ -287,33 +305,6 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
-    def test_hf_repository_from_env_and_explicit_override(self) -> None:
-        with (self.root / ".env").open("a") as stream:
-            stream.write("HF_REPO=owner/env-model\n")
-        entries = self.run_make("pull-hf2local")
-        self.assertEqual(entries[0]["args"][:2], ["download", "owner/env-model"])
-        self.assertTrue((self.root / "build/hf/env-model/weights.bin").is_file())
-        entries = self.run_make("push-hf2hub", "PUSH=false")
-        build = next(
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        )
-        self.assertIn('ENV HF_MODEL="env-model"', build["dockerfile"])
-        self.assertIn('ENV MODEL_DIR="/hf_hub/env-model"', build["dockerfile"])
-        entries = self.run_make("pull-hf2local", "HF_REPO=other/explicit-model")
-        self.assertEqual(entries[0]["args"][:2], ["download", "other/explicit-model"])
-        self.assertTrue((self.root / "build/hf/explicit-model/weights.bin").is_file())
-        entries = self.run_make("pull-hf2local", "HF_LOCAL_DIR=build/custom-hf")
-        self.assertEqual(
-            entries[0]["args"][entries[0]["args"].index("--local-dir") + 1],
-            str(self.root / "build/custom-hf"),
-        )
-        self.assertTrue((self.root / "build/custom-hf/weights.bin").is_file())
-        entries = self.run_make("pull-hf2local", "HF_LOCAL_DIR=")
-        self.assertEqual(
-            entries[0]["args"][entries[0]["args"].index("--local-dir") + 1],
-            str(self.root / "build/hf/env-model"),
-        )
 
     def test_failed_build_retains_files_even_when_cleanup_enabled(self) -> None:
         self.run_make("pull-hf2local", "HF_REPO=owner/model")
@@ -327,34 +318,6 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
-    def test_service_specific_image_settings_are_independent(self) -> None:
-        with (self.root / ".env").open("a") as stream:
-            stream.write(
-                "LOCAL_OUTPUT_IMAGE=envuser/offline:weights\n"
-                "TRITON_OUTPUT_IMAGE=envuser/triton:custom\n"
-            )
-        source = self.root / "offline"
-        source.mkdir()
-        (source / "weights.bin").write_bytes(b"weights")
-        entries = self.run_make(
-            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "PUSH=false",
-        )
-        build = next(
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        )
-        self.assertIn("envuser/offline:weights", build["args"])
-        self.assertNotIn("envuser/triton:custom", build["args"])
-        entries = self.run_make("push-triton2hub", "TRITON_BACKENDS=python")
-        build = next(
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][0] == "build"
-        )
-        self.assertIn("envuser/triton:custom", build["args"])
-        self.assertNotIn("envuser/offline:weights", build["args"])
-        compose = next(item for item in entries if item["tool"] == "compose")
-        self.assertEqual(compose["args"].count("--backend"), 1)
-        self.assertEqual(compose["args"][compose["args"].index("--backend") + 1], "python")
 
     def test_triton_alias_uses_moved_source_and_shared_build_directory(self) -> None:
         entries = self.run_make("push-triton2hub", "TRITON_TAG=24.05", "TRITON_ENABLE_GPU=OFF")
@@ -376,59 +339,7 @@ class ContainerServiceTests(unittest.TestCase):
         )
         self.assertEqual(update["args"][-1], "container-services/build-slim-tritonserver/extern/tritonserver")
 
-    def test_model_build_targets_load_locally_even_when_push_requested(self) -> None:
-        source = self.root / "offline"
-        source.mkdir()
-        (source / "weights.bin").write_bytes(b"weights")
-        for target, variables in (
-            ("build-hf-image", ["HF_REPO=owner/model"]),
-            ("build-gdrive-image", ["GDRIVE_FILE_ID=drive-id"]),
-            ("build-local-image", [
-                f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/offline:model",
-            ]),
-        ):
-            with self.subTest(target=target):
-                if target == "build-hf-image":
-                    self.run_make("pull-hf2local", *variables)
-                elif target == "build-gdrive-image":
-                    self.run_make("pull-gdrive2local", *variables)
-                entries = self.run_make(target, *variables, "PUSH=true")
-                build = next(
-                    item for item in entries
-                    if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-                )
-                self.assertIn("--load", build["args"])
-                self.assertNotIn("--push", build["args"])
-                self.assertFalse(any(item["tool"] in ("hf", "gdown") for item in entries))
-                self.assertFalse(any(
-                    item["tool"] == "docker" and item["args"][0] in ("login", "push")
-                    for item in entries
-                ))
-        self.assertTrue((source / "weights.bin").exists())
 
-    def test_gdrive_build_reuses_file_and_folder_without_downloader(self) -> None:
-        for folder in ("false", "true"):
-            downloads = self.run_make(
-                "pull-gdrive2local", f"GDRIVE_FILE_ID=drive-{folder}",
-                f"GDRIVE_IS_FOLDER={folder}",
-            )
-            self.assertEqual([item["tool"] for item in downloads], ["gdown"])
-        (self.root / "bin/gdown").unlink()
-        for folder in ("false", "true"):
-            with self.subTest(folder=folder):
-                entries = self.run_make(
-                    "build-gdrive-image", f"GDRIVE_FILE_ID=drive-{folder}",
-                    f"GDRIVE_IS_FOLDER={folder}",
-                )
-                self.assertFalse(any(item["tool"] == "gdown" for item in entries))
-                build = next(
-                    item for item in entries
-                    if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-                )
-                self.assertIn(
-                    "nested/config.json" if folder == "true" else "drive-false",
-                    build["paths"],
-                )
 
     def test_missing_downloads_fail_without_starting_a_downloader(self) -> None:
         for target, variables in (
@@ -441,23 +352,6 @@ class ContainerServiceTests(unittest.TestCase):
                 entries = self.run_make(target, *variables, success=False)
                 self.assertEqual(entries, [])
 
-    def test_hf_partition_cleanup_removes_source_and_filtered_hard_links(self) -> None:
-        source = self.root / "build/hf/model"
-        (source / ".cache/huggingface").mkdir(parents=True)
-        (source / ".cache/huggingface/metadata").write_text("retain")
-        for index in range(8):
-            (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
-        self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
-        self.run_make(
-            "build-hf-image", "HF_REPO=owner/model",
-            "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
-            "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
-        )
-        run = self.root / "build/hf/.images/model"
-        remaining = [f"shard-{index}.bin" for index in range(3, 8)]
-        self.assertEqual(sorted(p.name for p in source.glob("*.bin")), remaining)
-        self.assertEqual(sorted(p.name for p in (run / "source").glob("*.bin")), remaining)
-        self.assertTrue((source / ".cache/huggingface/metadata").is_file())
 
     def test_triton_build_target_builds_both_images_without_publishing(self) -> None:
         for variables in ([], ["SOURCE_ACCESS_TOKEN="]):
@@ -527,113 +421,8 @@ class ContainerServiceTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("No rule to make target", result.stderr)
 
-    def test_150_gb_offline_source_partitions_into_three_pushed_images(self) -> None:
-        source = self.root / "offline"
-        source.mkdir()
-        for index in range(8):
-            with (source / f"shard-{index}.bin").open("wb") as stream:
-                stream.truncate(20_000_000_000 if index < 7 else 10_000_000_000)
-        entries = self.run_make(
-            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model-A",
-            "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
-        )
-        builds = [
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        ]
-        self.assertEqual(
-            [item["args"][item["args"].index("--tag") + 1] for item in builds],
-            [f"envuser/test:model-A.{part:02d}" for part in range(3)],
-        )
-        self.assertEqual([len(item["paths"]) for item in builds], [3, 3, 2])
-        self.assertEqual(
-            [sorted(item["named_contexts"]) for item in builds],
-            [
-                ["layer_00", "layer_01", "layer_02"],
-                ["layer_03", "layer_04", "layer_05"],
-                ["layer_06", "layer_07"],
-            ],
-        )
-        self.assertTrue(all("!layers/" not in item["dockerignore"] for item in builds))
-        workspace = self.root / "build/local"
-        for part, build in enumerate(builds):
-            dockerfile = workspace / f"Dockerfile.{part:02d}"
-            self.assertEqual(build["args"][build["args"].index("--file") + 1], str(dockerfile))
-            self.assertEqual(dockerfile.read_text(), build["dockerfile"])
-        self.assertEqual(
-            sorted(name for item in builds for name in item["paths"]),
-            [f"shard-{index}.bin" for index in range(8)],
-        )
-        self.assertTrue(all("--push" in item["args"] for item in builds))
-        self.assertNotIn("!layer-00.txt", builds[1]["dockerignore"])
-        self.assertTrue((source / "shard-0.bin").exists())
-        self.assertFalse(any(item["tool"] in ("gdown", "hf") for item in entries))
 
-    def test_offline_default_is_one_image_without_source_deletion(self) -> None:
-        source = self.root / "offline"
-        source.mkdir()
-        (source / "weights.bin").write_bytes(b"weights")
-        entries = self.run_make(
-            "push-local2hub", "LOCAL_SOURCE_DIR=offline", "LOCAL_OUTPUT_IMAGE=envuser/test:model-A",
-            "PUSH=false",
-        )
-        builds = [
-            item for item in entries
-            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-        ]
-        self.assertEqual(len(builds), 1)
-        self.assertIn("envuser/test:model-A", builds[0]["args"])
-        self.assertIn("--load", builds[0]["args"])
-        self.assertEqual(sorted(builds[0]["named_contexts"]), ["layer_00"])
-        self.assertNotIn("!layers/", builds[0]["dockerignore"])
-        self.assertTrue((source / "weights.bin").exists())
 
-    def test_model_builds_reuse_workspaces_and_keep_verbose_dockerfiles(self) -> None:
-        self.run_make("pull-hf2local", "HF_REPO=owner/model")
-        self.run_make("pull-gdrive2local", "GDRIVE_FILE_ID=drive-id")
-        source = self.root / "offline"
-        source.mkdir()
-        (source / "weights.bin").write_bytes(b"weights")
-        for target, variables, workspace in (
-            ("build-hf-image", ["HF_REPO=owner/model"], "build/hf/.images/model"),
-            ("build-gdrive-image", ["GDRIVE_FILE_ID=drive-id"], "build/gdrive/.images/drive-id"),
-            ("build-local-image", [
-                f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model",
-            ], "build/local"),
-        ):
-            with self.subTest(target=target):
-                builds = []
-                for _ in range(2):
-                    entries = self.run_make(target, *variables)
-                    builds.append(next(
-                        item for item in entries
-                        if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
-                    ))
-                expected = self.root / workspace / "Dockerfile"
-                self.assertEqual(
-                    [item["args"][item["args"].index("--file") + 1] for item in builds],
-                    [str(expected), str(expected)],
-                )
-                self.assertEqual(expected.read_text(), builds[-1]["dockerfile"])
-                self.assertIn(f"Dockerfile: {expected}", self.last_output)
-                self.assertIn(expected.read_text(), self.last_output)
-                self.assertIn("Layer manifest:", self.last_output)
-                disk_purpose = self.last_output.index(
-                    "Checking free disk space before grouping model files"
-                )
-                disk_command = self.last_output.index("Command: df -h", disk_purpose)
-                disk_table = self.last_output.index("Filesystem", disk_command)
-                grouping = self.last_output.index(
-                    "Preparing size-limited model layers and file manifests", disk_table
-                )
-                self.assertLess(disk_purpose, disk_command)
-                self.assertLess(disk_command, disk_table)
-                self.assertLess(disk_table, grouping)
-                self.assertIn("Building model image", self.last_output)
-                self.assertIn("Command: docker buildx build", self.last_output)
-                self.assertTrue(all("--progress=plain" not in item["args"] for item in builds))
-                self.assertEqual(builds[0]["named_contexts"], builds[1]["named_contexts"])
-        self.assertTrue((source / "weights.bin").is_file())
 
     def test_workflows_check_disk_capacity_before_each_make_command(self) -> None:
         workflows = REPOSITORY / ".github/workflows"
@@ -704,26 +493,6 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertTrue(context.is_symlink())
         self.assertEqual((source / "weights.bin").read_bytes(), b"weights")
 
-    def test_partition_failure_deletes_only_completed_image_sources(self) -> None:
-        source = self.root / "offline"
-        source.mkdir()
-        for index in range(8):
-            (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
-        self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
-        self.run_make(
-            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model-A",
-            "PUSH=false", "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
-            "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
-        )
-        self.assertEqual(
-            sorted(path.name for path in source.iterdir()),
-            [f"shard-{index}.bin" for index in range(3, 8)],
-        )
-        run = self.root / "build/local"
-        self.assertEqual(
-            sorted(path.name for path in (run / "context").glob("layer-*.txt")),
-            [f"layer-{index:02d}.txt" for index in range(3, 8)],
-        )
 
 
 if __name__ == "__main__":

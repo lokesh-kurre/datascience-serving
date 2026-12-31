@@ -24,7 +24,7 @@ help:
 	@echo "Build only: make build-local-image (same parameters; no publishing)"
 	@echo "Optional: LOCAL_DESTINATION_DIR PARTITION_IMAGES=true LAYERS_PER_IMAGE=3 LAYER_BYTES=20000000000"
 	@echo "PUSH=true publishes every image; PUSH=false loads images locally."
-	@echo "CLEANUP_LOCAL_FILES=true deletes source files only after their image succeeds."
+	@echo "CLEANUP_LOCAL_FILES=true deletes source files immediately as they are moved."
 
 run:
 	@bash "$(ROOT_DIR)/container-services/copy-local-files/scripts/run.sh"
