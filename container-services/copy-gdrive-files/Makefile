@@ -10,7 +10,7 @@ GDRIVE_OUTPUT_IMAGE ?= $(DOCKERHUB_USERNAME)/test:gdrive-$(GDRIVE_FILE_ID)
 BUILD_DIR ?= $(ROOT_DIR)/build
 TMPDIR ?= $(BUILD_DIR)/tmp
 PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
-WORK_DIR ?= $(BUILD_DIR)/gdrive
+GDRIVE_WORK_DIR ?= $(BUILD_DIR)/gdrive
 PYTHON ?= python3
 PUSH ?= true
 CLEANUP_LOCAL_FILES ?= false
@@ -23,7 +23,7 @@ LAYER_BYTES ?= 20000000000
 .PHONY: help run
 help:
 	@echo "make push-gdrive2hub GDRIVE_FILE_ID=your-file-id GDRIVE_IS_FOLDER=false"
-	@echo "Optional: GDRIVE_FILE_NAME GDRIVE_OUTPUT_IMAGE WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
+	@echo "Optional: GDRIVE_FILE_NAME GDRIVE_OUTPUT_IMAGE GDRIVE_WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
 
 run:
 	@bash "$(ROOT_DIR)/container-services/copy-gdrive-files/scripts/run.sh"

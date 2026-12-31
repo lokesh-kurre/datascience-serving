@@ -34,7 +34,7 @@ jobs:
 
       - name: Copy Hugging Face Model
         env:
-          REPO_ID: ${{ inputs.repo_id }}
+          HF_REPO: ${{ inputs.repo_id }}
           HF_TOKEN: ${{ inputs.hf_token || secrets.HF_TOKEN || '' }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

@@ -1,16 +1,16 @@
 ROOT_DIR ?= $(abspath ../..)
 -include $(ROOT_DIR)/.env
 
-REPO_ID ?=
+HF_REPO ?=
 HF_TOKEN ?=
 DOCKERHUB_USERNAME ?= lokeshkurre
 DOCKERHUB_TOKEN ?=
-HF_OUTPUT_IMAGE ?= $(DOCKERHUB_USERNAME)/test:$(notdir $(REPO_ID))
+HF_OUTPUT_IMAGE ?= $(DOCKERHUB_USERNAME)/test:$(notdir $(HF_REPO))
 BUILD_DIR ?= $(ROOT_DIR)/build
 TMPDIR ?= $(BUILD_DIR)/tmp
 PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
-WORK_DIR ?= $(BUILD_DIR)/hf
-HF_LOCAL_DIR ?= $(BUILD_DIR)/hf/$(REPO_ID)
+HF_WORK_DIR ?= $(BUILD_DIR)/hf
+HF_LOCAL_DIR ?= $(BUILD_DIR)/hf/$(notdir $(HF_REPO))
 PYTHON ?= python3
 PUSH ?= true
 CLEANUP_LOCAL_FILES ?= false
@@ -22,9 +22,9 @@ LAYER_BYTES ?= 20000000000
 
 .PHONY: help run pull-local
 help:
-	@echo "make push-hf2hub REPO_ID=google-bert/bert-base-uncased"
-	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
-	@echo "Download only: make pull-hf2local REPO_ID=owner/model HF_LOCAL_DIR=/path/to/files"
+	@echo "make push-hf2hub HF_REPO=google-bert/bert-base-uncased"
+	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE HF_WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
+	@echo "Download only: make pull-hf2local HF_REPO=owner/model HF_LOCAL_DIR=/path/to/files"
 
 run:
 	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh"

@@ -28,12 +28,18 @@ DOCKERHUB_USERNAME ?= your-dockerhub-user
 DOCKERHUB_TOKEN ?=
 SOURCE_ACCESS_TOKEN ?=
 HF_TOKEN ?=
+HF_REPO ?= google-bert/bert-base-uncased
 ```
+
+See [sample.env](sample.env) for all supported settings. Copy it to `.env` for a
+new setup, or merge the entries into an existing `.env` without replacing credentials.
 
 This is **Make syntax**, not a shell dotenv file: do not quote values, and escape
 literal `$` as `$$`. Command-line assignments override configuration; `?=`
 preserves existing environment values. The `.env` file is ignored by Git.
 Docker authentication is reused when no token is supplied.
+Service settings use `HF_*`, `GDRIVE_*`, `EXTERNAL_*`, `LOCAL_*`, and `TRITON_*`
+prefixes. Build controls and registry credentials remain shared.
 
 ## Commands
 
@@ -42,24 +48,26 @@ Run commands from the repository root. Image names below use your configured
 
 | Target | Result |
 | --- | --- |
-| `push-hf2hub` | `USER/test:<model-basename>`, files in `/hf_hub/<full-model-ID>` |
-| `pull-hf2local` | Download only, to `build/hf/<full-model-ID>` |
+| `push-hf2hub` | `USER/test:<model-basename>`, files in `/hf_hub/<model-basename>` |
+| `pull-hf2local` | Download only, to `build/hf/<model-basename>` |
 | `push-gdrive2hub` | `USER/test:gdrive-<file-ID>`, files in `/data` |
-| `push-local2hub` | Package an existing folder into the required `OUTPUT_IMAGE` |
+| `push-local2hub` | Package an existing folder into the required `LOCAL_OUTPUT_IMAGE` |
 | `push-external2hub` | `USER/external:<last-image-name>-<version>`, all platforms |
 | `push-triton2hub` | Update Triton sources, build and push slim and wrapper images |
 
 ```bash
-make push-hf2hub REPO_ID=google-bert/bert-base-uncased
-make pull-hf2local REPO_ID=google-bert/bert-base-uncased
+make push-hf2hub HF_REPO=google-bert/bert-base-uncased
+make pull-hf2local
 make push-gdrive2hub GDRIVE_FILE_ID=your-file-id GDRIVE_IS_FOLDER=true
-make push-local2hub SOURCE_DIR=/path/to/models OUTPUT_IMAGE=your-user/test:model-A
-make push-external2hub SOURCE_IMAGE=ghcr.io/owner/image:latest
+make push-local2hub LOCAL_SOURCE_DIR=/path/to/models LOCAL_OUTPUT_IMAGE=your-user/test:model-A
+make push-external2hub EXTERNAL_SOURCE_IMAGE=ghcr.io/owner/image:latest
 make push-triton2hub TRITON_TAG=24.05
 ```
 
 Use `make help` for the root targets. Service Makefiles can also be
 called directly with `make -C container-services/<service> <target>`.
+`pull-hf2local` and `push-hf2hub` read `HF_REPO` from `.env` when no command-line
+value is supplied.
 
 ## Model Images
 
@@ -74,12 +82,17 @@ These settings apply to `push-hf2hub`, `push-gdrive2hub`, and `push-local2hub`:
 | `LAYERS_PER_IMAGE` | `3` | Maximum model-data layers per partitioned image |
 | `BUILD_DIR` | Root `build/` | Downloads, staging, generated Dockerfiles, and temporary files |
 
-Override names with `HF_OUTPUT_IMAGE`, `GDRIVE_OUTPUT_IMAGE`, or `OUTPUT_IMAGE`
+Override names with `HF_OUTPUT_IMAGE`, `GDRIVE_OUTPUT_IMAGE`, or `LOCAL_OUTPUT_IMAGE`
 for offline files. `HF_LOCAL_DIR` changes the download-only location.
-Offline `DESTINATION_DIR` defaults to `/data`; use `/hf_hub/<model-ID>` to also set
+Repositories with the same basename share this default local folder; override
+`HF_LOCAL_DIR` to keep them separate. Existing downloads are not moved automatically.
+HF images also use the basename under `/hf_hub`; `HF_MODEL` contains that basename.
+Offline `LOCAL_DESTINATION_DIR` defaults to `/data`; use `/hf_hub/<model-ID>` to also set
 the image's `HF_MODEL`. Relative offline source paths resolve from the repository
 root. Google Drive single files use their file ID as the filename; local Make
 runs may override it with `GDRIVE_FILE_NAME`.
+Staging directories can be overridden with `HF_WORK_DIR`, `GDRIVE_WORK_DIR`,
+and `LOCAL_WORK_DIR`.
 
 Downloads finish before grouping. The helpers create JSON-lines
 `layer-XX.txt` manifests and a generated Dockerfile. Hard-linked staging avoids
@@ -102,7 +115,7 @@ partitioning to `false`; local Make defaults retain files.
 ### Offline Partitioning
 
 ```bash
-make push-local2hub SOURCE_DIR=/path/to/models OUTPUT_IMAGE=your-user/test:model-A \
+make push-local2hub LOCAL_SOURCE_DIR=/path/to/models LOCAL_OUTPUT_IMAGE=your-user/test:model-A \
   PARTITION_IMAGES=true LAYERS_PER_IMAGE=3 LAYER_BYTES=20000000000
 ```
 
@@ -124,7 +137,7 @@ An omitted tag uses `latest`; digest references are unsupported.
 Override the destination with `EXTERNAL_OUTPUT_IMAGE` to avoid collisions between
 sources sharing the same basename and version. Docker tags cannot contain `=`.
 
-Private sources need `SOURCE_USERNAME` and `SOURCE_ACCESS_TOKEN`; NGC infers
+Private sources need `EXTERNAL_SOURCE_USERNAME` and `SOURCE_ACCESS_TOKEN`; NGC infers
 `$oauthtoken` as the username when only a token is supplied. Public sources can
 use anonymous access. Unlike model builds, mirroring always copies to a registry.
 
@@ -142,14 +155,14 @@ Initialize/update the sources first:
 make push-triton2hub TRITON_ACTION=update-submodule TRITON_TAG=24.05
 make push-triton2hub TRITON_ACTION=info
 make push-triton2hub TRITON_ACTION=compose
-make push-triton2hub TRITON_ACTION=build BACKENDS='python onnxruntime' ENABLE_GPU=OFF
+make push-triton2hub TRITON_ACTION=build TRITON_BACKENDS='python onnxruntime' TRITON_ENABLE_GPU=OFF
 make push-triton2hub TRITON_ACTION=build-fastapi-wrapper
 ```
 
 `TRITON_ACTION` defaults to `build-and-push`. Other actions include `push-minimal`,
 `push-fastapi-wrapper`, and `help`. `compose` generates
 `build/docker/Dockerfile.compose`; `build` builds the slim
-image. Override names with `OUTPUT_IMAGE` and `WRAPPER_IMAGE`.
+image. Override names with `TRITON_OUTPUT_IMAGE` and `TRITON_WRAPPER_IMAGE`.
 Standalone commands use the currently checked-out sources and existing Docker
 authentication. The wrapper adds Python dependencies and s6-overlay, but this
 repository does **not** provide a FastAPI application or s6 service definitions.

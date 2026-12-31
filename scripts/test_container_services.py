@@ -117,8 +117,8 @@ class ContainerServiceTests(unittest.TestCase):
         (self.root / ".env").write_text(
             "DOCKERHUB_USERNAME=envuser\n"
             "DOCKERHUB_TOKEN=test-hub-token\n"
-            "SOURCE_IMAGE=ghcr.io/owner/path/image:latest\n"
-            "SOURCE_USERNAME=envuser\n"
+            "EXTERNAL_SOURCE_IMAGE=ghcr.io/owner/path/image:latest\n"
+            "EXTERNAL_SOURCE_USERNAME=envuser\n"
             "SOURCE_ACCESS_TOKEN=test-source-token\n"
             "GDRIVE_FILE_ID=unrelated-drive-config\n"
         )
@@ -129,16 +129,18 @@ class ContainerServiceTests(unittest.TestCase):
             DOCKER_CONFIG=str(self.root / "docker-config"),
         )
         for name in (
-            "ROOT_DIR", "BUILD_DIR", "TMPDIR", "PYTHONPYCACHEPREFIX", "WORK_DIR", "REPO_ID", "HF_TOKEN", "HF_LOCAL_DIR",
-            "OUTPUT_IMAGE", "WRAPPER_IMAGE", "TRITON_TAG", "BACKENDS", "REPOAGENTS",
-            "ENABLE_GPU", "SKIP_PULL", "VERBOSE", "RUNNER", "PUSH",
-            "SOURCE_IMAGE", "SOURCE_USERNAME", "SOURCE_ACCESS_TOKEN",
+            "ROOT_DIR", "BUILD_DIR", "TMPDIR", "PYTHONPYCACHEPREFIX", "HF_REPO", "HF_TOKEN", "HF_LOCAL_DIR",
+            "HF_WORK_DIR", "GDRIVE_WORK_DIR", "LOCAL_WORK_DIR",
+            "LOCAL_OUTPUT_IMAGE", "TRITON_OUTPUT_IMAGE", "TRITON_WRAPPER_IMAGE",
+            "TRITON_TAG", "TRITON_BACKENDS", "TRITON_REPOAGENTS",
+            "TRITON_ENABLE_GPU", "TRITON_SKIP_PULL", "TRITON_VERBOSE", "TRITON_RUNNER", "PUSH",
+            "EXTERNAL_SOURCE_IMAGE", "EXTERNAL_SOURCE_USERNAME", "SOURCE_ACCESS_TOKEN",
             "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "EXTERNAL_OUTPUT_IMAGE",
             "GDRIVE_FILE_ID", "GDRIVE_FILE_NAME", "GDRIVE_IS_FOLDER", "GDRIVE_OUTPUT_IMAGE",
             "HF_OUTPUT_IMAGE", "TRITON_SRC", "TRITON_FULL_IMAGE", "TRITON_MIN_IMAGE",
-            "DOCKERFILE_DIR",
+            "TRITON_DOCKERFILE_DIR",
             "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL",
-            "SOURCE_DIR", "DESTINATION_DIR", "PARTITION_IMAGES", "LAYERS_PER_IMAGE",
+            "LOCAL_SOURCE_DIR", "LOCAL_DESTINATION_DIR", "PARTITION_IMAGES", "LAYERS_PER_IMAGE",
             "LAYER_BYTES", "TEST_FAIL_TAG_SUFFIX",
         ):
             self.environment.pop(name, None)
@@ -171,8 +173,8 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertIn("--all", copy["args"])
         self.assertEqual(copy["args"][-1], "docker://envuser/external:image-latest")
         entries = self.run_make(
-            "push-external2hub", "SOURCE_IMAGE=nvcr.io/nvidia/tritonserver:24.05-py3",
-            "SOURCE_USERNAME=", "DOCKERHUB_USERNAME=cliuser",
+            "push-external2hub", "EXTERNAL_SOURCE_IMAGE=nvcr.io/nvidia/tritonserver:24.05-py3",
+            "EXTERNAL_SOURCE_USERNAME=", "DOCKERHUB_USERNAME=cliuser",
         )
         copy = next(item for item in entries if item["tool"] == "skopeo")
         self.assertEqual(copy["args"][-1], "docker://cliuser/external:tritonserver-24.05-py3")
@@ -225,39 +227,97 @@ class ContainerServiceTests(unittest.TestCase):
 
     def test_hf_packaging_and_download_only_alias(self) -> None:
         entries = self.run_make(
-            "push-hf2hub", "REPO_ID=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
+            "push-hf2hub", "HF_REPO=owner/model", "PUSH=false", "CLEANUP_LOCAL_FILES=true"
         )
         build = next(
             item for item in entries
             if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
         )
-        self.assertIn('ENV HF_MODEL="owner/model"', build["dockerfile"])
+        self.assertIn('ENV HF_MODEL="model"', build["dockerfile"])
+        self.assertIn('ENV MODEL_DIR="/hf_hub/model"', build["dockerfile"])
         self.assertNotIn("ENV FILE_ID", build["dockerfile"])
         self.assertIn(".cache/payload", build["paths"])
         self.assertNotIn(".cache/huggingface/metadata", build["paths"])
         self.assertEqual(list((self.root / "build/hf").glob("run.*")), [])
-        entries = self.run_make("pull-hf2local", "REPO_ID=owner/model")
+        entries = self.run_make("pull-hf2local", "HF_REPO=owner/model")
         self.assertEqual([item["tool"] for item in entries], ["hf"])
-        self.assertTrue((self.root / "build/hf/owner/model/weights.bin").is_file())
+        self.assertTrue((self.root / "build/hf/model/weights.bin").is_file())
 
     def test_local_defaults_retain_downloads_and_manifests(self) -> None:
-        self.run_make("push-hf2hub", "REPO_ID=owner/model", "PUSH=false")
+        self.run_make("push-hf2hub", "HF_REPO=owner/model", "PUSH=false")
         run = next((self.root / "build/hf").glob("run.*"))
         self.assertTrue((run / "model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
+    def test_hf_repository_from_env_and_explicit_override(self) -> None:
+        with (self.root / ".env").open("a") as stream:
+            stream.write("HF_REPO=owner/env-model\n")
+        entries = self.run_make("pull-hf2local")
+        self.assertEqual(entries[0]["args"][:2], ["download", "owner/env-model"])
+        self.assertTrue((self.root / "build/hf/env-model/weights.bin").is_file())
+        entries = self.run_make("push-hf2hub", "PUSH=false")
+        build = next(
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+        )
+        self.assertIn('ENV HF_MODEL="env-model"', build["dockerfile"])
+        self.assertIn('ENV MODEL_DIR="/hf_hub/env-model"', build["dockerfile"])
+        entries = self.run_make("pull-hf2local", "HF_REPO=other/explicit-model")
+        self.assertEqual(entries[0]["args"][:2], ["download", "other/explicit-model"])
+        self.assertTrue((self.root / "build/hf/explicit-model/weights.bin").is_file())
+        entries = self.run_make("pull-hf2local", "HF_LOCAL_DIR=build/custom-hf")
+        self.assertEqual(
+            entries[0]["args"][entries[0]["args"].index("--local-dir") + 1],
+            str(self.root / "build/custom-hf"),
+        )
+        self.assertTrue((self.root / "build/custom-hf/weights.bin").is_file())
+        entries = self.run_make("pull-hf2local", "HF_LOCAL_DIR=")
+        self.assertEqual(
+            entries[0]["args"][entries[0]["args"].index("--local-dir") + 1],
+            str(self.root / "build/hf/env-model"),
+        )
+
     def test_failed_build_retains_files_even_when_cleanup_enabled(self) -> None:
         self.environment["TEST_DOCKER_FAIL"] = "1"
         self.run_make(
-            "push-hf2hub", "REPO_ID=owner/model", "PUSH=false",
+            "push-hf2hub", "HF_REPO=owner/model", "PUSH=false",
             "CLEANUP_LOCAL_FILES=true", success=False,
         )
         run = next((self.root / "build/hf").glob("run.*"))
         self.assertTrue((run / "model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
+    def test_service_specific_image_settings_are_independent(self) -> None:
+        with (self.root / ".env").open("a") as stream:
+            stream.write(
+                "LOCAL_OUTPUT_IMAGE=envuser/offline:weights\n"
+                "TRITON_OUTPUT_IMAGE=envuser/triton:custom\n"
+            )
+        source = self.root / "offline"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"weights")
+        entries = self.run_make(
+            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "PUSH=false",
+        )
+        build = next(
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][:2] == ["buildx", "build"]
+        )
+        self.assertIn("envuser/offline:weights", build["args"])
+        self.assertNotIn("envuser/triton:custom", build["args"])
+        entries = self.run_make("push-triton2hub", "TRITON_BACKENDS=python")
+        build = next(
+            item for item in entries
+            if item["tool"] == "docker" and item["args"][0] == "build"
+        )
+        self.assertIn("envuser/triton:custom", build["args"])
+        self.assertNotIn("envuser/offline:weights", build["args"])
+        compose = next(item for item in entries if item["tool"] == "compose")
+        self.assertEqual(compose["args"].count("--backend"), 1)
+        self.assertEqual(compose["args"][compose["args"].index("--backend") + 1], "python")
+
     def test_triton_alias_uses_moved_source_and_shared_build_directory(self) -> None:
-        entries = self.run_make("push-triton2hub", "TRITON_TAG=24.05", "ENABLE_GPU=OFF")
+        entries = self.run_make("push-triton2hub", "TRITON_TAG=24.05", "TRITON_ENABLE_GPU=OFF")
         compose = next(item for item in entries if item["tool"] == "compose")
         gpu_index = compose["args"].index("--enable-gpu")
         self.assertEqual(compose["args"][gpu_index + 1], "false")
@@ -315,7 +375,7 @@ class ContainerServiceTests(unittest.TestCase):
             with (source / f"shard-{index}.bin").open("wb") as stream:
                 stream.truncate(20_000_000_000 if index < 7 else 10_000_000_000)
         entries = self.run_make(
-            "push-local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
+            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model-A",
             "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
         )
         builds = [
@@ -341,7 +401,7 @@ class ContainerServiceTests(unittest.TestCase):
         source.mkdir()
         (source / "weights.bin").write_bytes(b"weights")
         entries = self.run_make(
-            "push-local2hub", "SOURCE_DIR=offline", "OUTPUT_IMAGE=envuser/test:model-A",
+            "push-local2hub", "LOCAL_SOURCE_DIR=offline", "LOCAL_OUTPUT_IMAGE=envuser/test:model-A",
             "PUSH=false",
         )
         builds = [
@@ -360,7 +420,7 @@ class ContainerServiceTests(unittest.TestCase):
             (source / f"shard-{index}.bin").write_bytes(b"x" * 6)
         self.environment["TEST_FAIL_TAG_SUFFIX"] = ".01"
         self.run_make(
-            "push-local2hub", f"SOURCE_DIR={source}", "OUTPUT_IMAGE=envuser/test:model-A",
+            "push-local2hub", f"LOCAL_SOURCE_DIR={source}", "LOCAL_OUTPUT_IMAGE=envuser/test:model-A",
             "PUSH=false", "PARTITION_IMAGES=true", "LAYERS_PER_IMAGE=3",
             "LAYER_BYTES=10", "CLEANUP_LOCAL_FILES=true", success=False,
         )

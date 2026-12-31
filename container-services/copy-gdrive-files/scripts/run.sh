@@ -22,20 +22,20 @@ case "$GDRIVE_IS_FOLDER" in true|false) ;; *) fail "GDRIVE_IS_FOLDER must be tru
 output_image="${GDRIVE_OUTPUT_IMAGE:-${DOCKERHUB_USERNAME:-}/test:$tag}"
 [[ -n "${DOCKERHUB_USERNAME:-}" || -n "${GDRIVE_OUTPUT_IMAGE:-}" ]] ||
     fail "DOCKERHUB_USERNAME or GDRIVE_OUTPUT_IMAGE is required."
-WORK_DIR="${WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/gdrive}"
-[[ "$WORK_DIR" == /* ]] || WORK_DIR="$ROOT_DIR/$WORK_DIR"
-mkdir -p -- "$WORK_DIR"
-run_dir="$(mktemp -d "$WORK_DIR/run.XXXXXX")"
+GDRIVE_WORK_DIR="${GDRIVE_WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/gdrive}"
+[[ "$GDRIVE_WORK_DIR" == /* ]] || GDRIVE_WORK_DIR="$ROOT_DIR/$GDRIVE_WORK_DIR"
+mkdir -p -- "$GDRIVE_WORK_DIR"
+run_dir="$(mktemp -d "$GDRIVE_WORK_DIR/run.XXXXXX")"
 completed=false
 trap 'if [[ "${CLEANUP_LOCAL_FILES:-false}" == true && "$completed" == true ]]; then rm -rf -- "$run_dir"; fi' EXIT
 source_dir="$run_dir/model"
 mkdir -p -- "$source_dir"
-df -h "$WORK_DIR" "$ROOT_DIR"
+df -h "$GDRIVE_WORK_DIR" "$ROOT_DIR"
 if [[ "$GDRIVE_IS_FOLDER" == true ]]; then
     gdown --folder --output "$source_dir/" "$GDRIVE_FILE_ID"
 else
     gdown --output "$source_dir/$GDRIVE_FILE_NAME" "$GDRIVE_FILE_ID"
 fi
-df -h "$WORK_DIR" "$ROOT_DIR"
+df -h "$GDRIVE_WORK_DIR" "$ROOT_DIR"
 build_layered_image "$source_dir" "$run_dir/context" /data "$output_image" gdrive
 completed=true

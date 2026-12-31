@@ -33,8 +33,8 @@ jobs:
 
       - name: Copy External Image
         env:
-          SOURCE_IMAGE: ${{ inputs.source_image }}
-          SOURCE_USERNAME: ${{ inputs.source_username }}
+          EXTERNAL_SOURCE_IMAGE: ${{ inputs.source_image }}
+          EXTERNAL_SOURCE_USERNAME: ${{ inputs.source_username }}
           SOURCE_ACCESS_TOKEN: ${{ inputs.source_access_token || secrets.SOURCE_ACCESS_TOKEN || '' }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

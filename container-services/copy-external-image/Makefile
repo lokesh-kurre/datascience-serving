@@ -1,8 +1,8 @@
 ROOT_DIR ?= $(abspath ../..)
 -include $(ROOT_DIR)/.env
 
-SOURCE_IMAGE ?=
-SOURCE_USERNAME ?=
+EXTERNAL_SOURCE_IMAGE ?=
+EXTERNAL_SOURCE_USERNAME ?=
 SOURCE_ACCESS_TOKEN ?=
 DOCKERHUB_USERNAME ?= lokeshkurre
 DOCKERHUB_TOKEN ?=
@@ -15,8 +15,8 @@ PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
 
 .PHONY: help run
 help:
-	@echo "make push-external2hub SOURCE_IMAGE=ghcr.io/owner/image:latest"
-	@echo "Optional: SOURCE_USERNAME SOURCE_ACCESS_TOKEN EXTERNAL_OUTPUT_IMAGE"
+	@echo "make push-external2hub EXTERNAL_SOURCE_IMAGE=ghcr.io/owner/image:latest"
+	@echo "Optional: EXTERNAL_SOURCE_USERNAME SOURCE_ACCESS_TOKEN EXTERNAL_OUTPUT_IMAGE"
 
 run:
 	@bash "$(ROOT_DIR)/container-services/copy-external-image/scripts/run.sh"

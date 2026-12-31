@@ -1,44 +1,53 @@
 # Changelog
 
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+`Unreleased` collects changes until they are published in a tagged release.
+
 ## Unreleased
 
 ### Added
 
-- Shared container-service Bash runners and Makefiles for external registry images,
-  Google Drive files, Hugging Face models, and slim Triton builds.
-- Root Make entry points: `push-external2hub`, `push-gdrive2hub`, `push-hf2hub`,
-  `push-triton2hub`, and `pull-hf2local`.
-- Reusable intermediate file layers capped at 20 GB of payload data, JSON-lines
-  layer manifests, and generated bind-mounted Dockerfile copy steps.
-- `CLEANUP_LOCAL_FILES` control: retain local copies by default and remove only
-  successfully built/pushed source files, staged data, and layer manifests when
-  enabled. GitHub Actions enables cleanup; failed builds retain their inputs.
-- Offline `push-local2hub` packaging with explicit source, image, and destination.
-- Optional `PARTITION_IMAGES`, `LAYERS_PER_IMAGE`, and `LAYER_BYTES` controls to
-  produce sequenced image tags (`.00`, `.01`, ...) from consecutive model layers.
-- Per-image pushing and cleanup, with filtered build contexts containing only the
-  selected layers. Actions explicitly disables image partitioning.
+- Shared service Makefiles and Bash runners for external images, Google Drive,
+  Hugging Face, offline files, and slim Triton builds.
+- `sample.env` documenting all supported configuration settings with empty
+  credentials and defaults grouped by service.
+- Model-data layers capped at 20 GB by default, JSON-lines `layer-XX.txt`
+  manifests, and generated bind-mounted Dockerfile copy steps.
+- Optional image partitioning with sequenced tags (`.00`, `.01`, ...), configurable
+  layers per image, and independent pushing of each part.
+- Opt-in local source/staging cleanup after successful image export. Workflows
+  enable cleanup and disable partitioning; failed builds retain their inputs.
 
 ### Changed
 
-- Root Make commands use explicit `push-*2hub` names; redundant aliases and
-  standalone Triton targets are replaced by `push-triton2hub TRITON_ACTION=<action>`.
-- README rewritten as a concise command and configuration guide, with a minimal
-  layout and no unsupported FastAPI runtime claims.
-- Triton builds honor the shared `PYTHON` setting, and the workflow's default
-  release matches the Makefile default of `24.05`.
-- GitHub Actions delegates to the same Make entry points used locally.
-- All Makefiles include the root `.env`, use overridable defaults, and export
-  configuration automatically.
-- Downloads, layer staging, temporary files, and Python caches live beneath the
+- HF local downloads and image directories use the model basename:
+  `build/hf/<model-basename>` and `/hf_hub/<model-basename>`. The full `HF_REPO`
+  is still used to download from Hugging Face.
+- Root commands use `push-*2hub` names. Individual Triton steps are available
+  through `push-triton2hub TRITON_ACTION=<action>` rather than extra root targets.
+- Service settings use `HF_`, `GDRIVE_`, `EXTERNAL_`, `LOCAL_`, and `TRITON_`
+  prefixes. Update existing configuration to use the names in `sample.env`.
+- Workflows invoke the same Make entry points used locally. Every Makefile
+  includes the root `.env` and exports overridable configuration.
+- Downloads, staging, generated Dockerfiles, and temporary files default to the
   ignored root build directory.
-- Triton sources and the wrapper Dockerfile live under
+- Triton sources and its wrapper Dockerfile moved into
   `container-services/build-slim-tritonserver`.
+- The Triton workflow's default release matches the Makefile default of `24.05`.
+- README condensed into a command/configuration guide with a minimal layout and
+  no unsupported FastAPI application or runtime-service claims.
+
+### Fixed
+
+- HF commands read `HF_REPO` from the root `.env`, including download-only runs
+  without command-line repository arguments.
+- Triton composition honors the shared `PYTHON` interpreter setting.
+- Offline and Triton image settings no longer share generic output variables.
 
 ### Removed
 
-- The vLLM model-image build workflow.
-- The Google Drive workflow's optional filename input; single files use their
-  Drive file ID as the filename.
-- The NGC-only sync workflow, replaced by the generic external image mirror.
-- Google Drive archive creation and extraction; image contents remain in `/data`.
+- Redundant root aliases and standalone Triton build/push targets.
+- The vLLM model-image workflow and NGC-only sync workflow.
+- The Google Drive workflow's filename input; single files use their Drive ID.
+- Google Drive archive creation/extraction; packaged files remain under `/data`.
