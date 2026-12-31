@@ -10,18 +10,13 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main branch with submodules
+      - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Update submodule to target Triton tag
-        run: |
-          git submodule set-branch -b r${{ github.event.inputs.triton_tag }} -- extern/tritonserver
-          git submodule update --init --remote -- extern/tritonserver
-      - name: Login to Docker Hub
-        run: |
-          echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u lokeshkurre --password-stdin
-      - name: 1. Build and Push Minimal Image
-        run: make push-minimal TRITON_TAG=${{ github.event.inputs.triton_tag }}
-      - name: 2. Build and Push FastAPI Wrapper
-        run: make push-fastapi-wrapper TRITON_TAG=${{ github.event.inputs.triton_tag }}
+
+      - name: Build and Push Triton Images
+        env:
+          TRITON_TAG: ${{ inputs.triton_tag }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          SOURCE_ACCESS_TOKEN: ${{ secrets.SOURCE_ACCESS_TOKEN }}
+        run: make triton2hub

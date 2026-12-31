@@ -1,4 +1,4 @@
-# Build artifacts
+# Build artifacts and container-service downloads (build/gdrive, build/hf, build/docker)
 build/
 dist/
 *.egg-info/

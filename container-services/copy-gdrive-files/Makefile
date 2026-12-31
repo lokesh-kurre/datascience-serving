@@ -1,0 +1,25 @@
+ROOT_DIR ?= $(abspath ../..)
+-include $(ROOT_DIR)/.env
+
+GDRIVE_FILE_ID ?=
+GDRIVE_FILE_NAME ?= $(GDRIVE_FILE_ID)
+GDRIVE_IS_FOLDER ?= false
+DOCKERHUB_USERNAME ?= lokeshkurre
+DOCKERHUB_TOKEN ?=
+GDRIVE_OUTPUT_IMAGE ?= $(DOCKERHUB_USERNAME)/test:gdrive-$(GDRIVE_FILE_ID)
+BUILD_DIR ?= $(ROOT_DIR)/build
+TMPDIR ?= $(BUILD_DIR)/tmp
+PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
+WORK_DIR ?= $(BUILD_DIR)/gdrive
+PYTHON ?= python3
+PUSH ?= true
+
+.EXPORT_ALL_VARIABLES:
+
+.PHONY: help run
+help:
+	@echo "make gdrive2hub GDRIVE_FILE_ID=<id> GDRIVE_IS_FOLDER=false"
+	@echo "Optional: GDRIVE_FILE_NAME GDRIVE_OUTPUT_IMAGE WORK_DIR PUSH=false"
+
+run:
+	@bash "$(ROOT_DIR)/container-services/copy-gdrive-files/scripts/run.sh"

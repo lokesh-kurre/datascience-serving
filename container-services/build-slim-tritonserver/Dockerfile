@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=nvcr.io/nvidia/tritonserver:23.07-py3
+ARG BASE_IMAGE=nvcr.io/nvidia/tritonserver:24.05-py3
 ARG S6_VERSION=v3.2.0.2
 
 
@@ -6,6 +6,8 @@ FROM ${BASE_IMAGE}
 
 ARG S6_VERSION
 ARG DEBIAN_FRONTEND=noninteractive
+
+ENV PYTHONUNBUFFERED=1
 
 # Install latest s6-overlay and runtime dependencies for frontend app.
 RUN apt-get update \
@@ -36,8 +38,6 @@ RUN python3 -m pip list --format=freeze --exclude-editable > /tmp/constraints.tx
     httpx \
     orjson \
     && rm /tmp/constraints.txt
-
-ENV PYTHONUNBUFFERED=1
 
 WORKDIR /
 

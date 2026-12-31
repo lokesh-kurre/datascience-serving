@@ -1,4 +1,4 @@
 [submodule "extern/tritonserver"]
-	path = extern/tritonserver
+	path = container-services/build-slim-tritonserver/extern/tritonserver
 	url = https://github.com/triton-inference-server/server.git
-	branch = r24.09
+	branch = r24.05

@@ -1,0 +1,29 @@
+ROOT_DIR ?= $(abspath ../..)
+-include $(ROOT_DIR)/.env
+
+REPO_ID ?=
+HF_TOKEN ?=
+DOCKERHUB_USERNAME ?= lokeshkurre
+DOCKERHUB_TOKEN ?=
+HF_OUTPUT_IMAGE ?= $(DOCKERHUB_USERNAME)/test:$(notdir $(REPO_ID))
+BUILD_DIR ?= $(ROOT_DIR)/build
+TMPDIR ?= $(BUILD_DIR)/tmp
+PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
+WORK_DIR ?= $(BUILD_DIR)/hf
+HF_LOCAL_DIR ?= $(BUILD_DIR)/hf/$(REPO_ID)
+PYTHON ?= python3
+PUSH ?= true
+
+.EXPORT_ALL_VARIABLES:
+
+.PHONY: help run pull-local
+help:
+	@echo "make hf2hub REPO_ID=google-bert/bert-base-uncased"
+	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE WORK_DIR PUSH=false"
+	@echo "Download only: make pull-hf2local REPO_ID=owner/model HF_LOCAL_DIR=/path/to/files"
+
+run:
+	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh"
+
+pull-local:
+	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh" pull-local

@@ -1,0 +1,41 @@
+name: Copy External Image to Docker Hub
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_image:
+        description: "Source image (e.g. ghcr.io/owner/image:latest or nvcr.io/nvidia/tritonserver:24.09-py3)"
+        required: true
+        type: string
+      source_username:
+        description: "Optional source registry username"
+        required: false
+        type: string
+      source_access_token:
+        description: "Optional source token; SOURCE_ACCESS_TOKEN secret is used when omitted"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  copy-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+
+      - name: Copy External Image
+        env:
+          SOURCE_IMAGE: ${{ inputs.source_image }}
+          SOURCE_USERNAME: ${{ inputs.source_username }}
+          SOURCE_ACCESS_TOKEN: ${{ inputs.source_access_token || secrets.SOURCE_ACCESS_TOKEN || '' }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: make external2hub
