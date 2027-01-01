@@ -236,6 +236,39 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertEqual([e["paths"] for e in creates], [["a.bin"], ["b.bin"]])
         self.assertIn("sha256:" + "1" * 64, creates[1]["args"])
 
+    def test_hf_push_partition_defaults_and_overrides(self) -> None:
+        source = self.root / "hf-model"
+        source.mkdir()
+        for name in ("a.bin", "b.bin", "c.bin"):
+            (source / name).write_bytes(b"123456")
+        for variables, expected in (
+            ((), ["envuser/test:model.00", "envuser/test:model.01"]),
+            (("PARTITION_IMAGES=false",), ["envuser/test:model"]),
+            (("LAYERS_PER_IMAGE=1",), [
+                "envuser/test:model.00", "envuser/test:model.01", "envuser/test:model.02",
+            ]),
+        ):
+            with self.subTest(variables=variables):
+                entries = self.run_make(
+                    "push-hf2hub", "HF_REPO=owner/model", f"HF_LOCAL_DIR={source}",
+                    "LAYER_BYTES=6", *variables,
+                )
+                docker = [e["args"] for e in entries if e["tool"] == "docker"]
+                self.assertEqual([args[-1] for args in docker if args[0] == "push"], expected)
+                self.assertEqual(
+                    [args[-1] for args in docker if args[0] == "rmi"],
+                    expected if len(expected) > 1 else [],
+                )
+        self.environment["PARTITION_IMAGES"] = "false"
+        self.environment["LAYERS_PER_IMAGE"] = "1"
+        entries = self.run_make(
+            "push-hf2hub", "HF_REPO=owner/model", f"HF_LOCAL_DIR={source}", "LAYER_BYTES=6",
+        )
+        self.assertEqual(
+            [e["args"][-1] for e in entries if e["tool"] == "docker" and e["args"][0] == "push"],
+            ["envuser/test:model"],
+        )
+
     def test_partition_push_failure_keeps_recovery_state(self) -> None:
         source = self.root / "offline"
         source.mkdir()
@@ -249,6 +282,10 @@ class ContainerServiceTests(unittest.TestCase):
         )
         pushes = [e["args"][-1] for e in entries if e["tool"] == "docker" and e["args"][0] == "push"]
         self.assertEqual(pushes, ["envuser/test:model.00", "envuser/test:model.01"])
+        self.assertEqual(
+            [e["args"] for e in entries if e["tool"] == "docker" and e["args"][0] == "rmi"],
+            [["rmi", "envuser/test:model.00"]],
+        )
         self.assertEqual([p.name for p in source.iterdir()], ["c.bin"])
         state = self.root / "build/local/.commit-build.json"
         self.assertTrue(state.exists())

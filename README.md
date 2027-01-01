@@ -93,6 +93,15 @@ These settings apply to HF, Google Drive, and offline model-image commands:
 | `LAYERS_PER_IMAGE` | `3` | Maximum model-data layers per partitioned image |
 | `BUILD_DIR` | Root `build/` | Downloads, staging, manifests, and temporary files |
 
+`push-hf2hub` defaults to `PARTITION_IMAGES=true` and `LAYERS_PER_IMAGE=2`.
+Environment, `.env`, and command-line settings override these defaults; use
+`PARTITION_IMAGES=false` for a single image. The Hugging Face workflow exposes
+`partition_images` (default `true`) and `layers_per_image` (default `2`) inputs.
+After each partition is pushed, its local tag is removed and dangling images
+are pruned before the next partition starts. The tagged `python:3.10` base stays
+cached. Unpartitioned images and partitions built without pushing stay local.
+All generated image tags are listed in `GITHUB_STEP_SUMMARY` when available.
+
 Override names with `HF_OUTPUT_IMAGE`, `GDRIVE_OUTPUT_IMAGE`, or `LOCAL_OUTPUT_IMAGE`
 for offline files. `HF_LOCAL_DIR` and `GDRIVE_LOCAL_DIR` select the persistent
 download directories used by both pull and build/push commands.

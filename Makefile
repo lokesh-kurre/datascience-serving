@@ -48,6 +48,8 @@ build-triton-image:
 push-gdrive2hub:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-gdrive-files" run
 
+push-hf2hub: PARTITION_IMAGES ?= true
+push-hf2hub: LAYERS_PER_IMAGE ?= 2
 push-hf2hub:
 	@$(MAKE) --no-print-directory -C "$(ROOT_DIR)/container-services/copy-hf-model" run
 
