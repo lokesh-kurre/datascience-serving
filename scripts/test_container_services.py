@@ -435,30 +435,36 @@ class ContainerServiceTests(unittest.TestCase):
                     self.assertGreater(index, 0)
                     self.assertIn("df -h", lines[index - 1])
 
-    def test_hf_workflow_frees_disk_before_installing_and_downloading(self) -> None:
-        workflow = (REPOSITORY / ".github/workflows/push-hf-models-to-dockerhub.yml").read_text()
+    def test_workflows_free_disk_before_installing_and_building(self) -> None:
         cleanup = "      - name: Free disk space for model files\n        run: |\n"
-        self.assertLess(workflow.index(cleanup), workflow.index("      - name: Set up Python"))
-        self.assertLess(workflow.index(cleanup), workflow.index("          make pull-hf2local"))
-        commands = workflow.split(cleanup, 1)[1].split("\n      - name:", 1)[0]
-        commands = "\n".join(line.removeprefix("          ") for line in commands.splitlines())
         for tool in ("sudo", "df"):
             script = self.root / "bin" / tool
             script.write_text(TOOL_STUB)
             script.chmod(0o755)
-        self.log.write_text("")
-        result = subprocess.run(
-            ["bash", "-e", "-c", commands], env=dict(self.environment, TMPDIR=str(self.root)),
-            capture_output=True, text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        entries = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual([entry["tool"] for entry in entries], ["df", "sudo", "docker", "df"])
-        self.assertEqual(entries[1]["args"], [
-            "rm", "-rf", "/usr/share/dotnet", "/usr/local/lib/android",
-            "/opt/ghc", "/opt/hostedtoolcache/CodeQL",
-        ])
-        self.assertEqual(entries[2]["args"], ["system", "prune", "--all", "--force"])
+        for path in (REPOSITORY / ".github/workflows").glob("*.yml"):
+            with self.subTest(workflow=path.name):
+                workflow = path.read_text()
+                steps = workflow.split("      - name:")
+                self.assertTrue(steps[1].startswith(" Checkout\n"))
+                self.assertTrue(steps[2].startswith(" Free disk space for model files\n"))
+                self.assertLess(workflow.index(cleanup), workflow.index("          make "))
+                commands = workflow.split(cleanup, 1)[1].split("\n      - name:", 1)[0]
+                commands = "\n".join(
+                    line.removeprefix("          ") for line in commands.splitlines()
+                )
+                self.log.write_text("")
+                result = subprocess.run(
+                    ["bash", "-e", "-c", commands], env=dict(self.environment, TMPDIR=str(self.root)),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                entries = [json.loads(line) for line in self.log.read_text().splitlines()]
+                self.assertEqual([entry["tool"] for entry in entries], ["df", "sudo", "docker", "df"])
+                self.assertEqual(entries[1]["args"], [
+                    "rm", "-rf", "/usr/share/dotnet", "/usr/local/lib/android",
+                    "/opt/ghc", "/opt/hostedtoolcache/CodeQL",
+                ])
+                self.assertEqual(entries[2]["args"], ["system", "prune", "--all", "--force"])
 
     def test_hf_workflow_limits_model_layers_to_six_gb(self) -> None:
         workflow = (REPOSITORY / ".github/workflows/push-hf-models-to-dockerhub.yml").read_text()
