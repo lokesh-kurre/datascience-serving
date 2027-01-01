@@ -90,6 +90,8 @@ class PrepareLayersTests(unittest.TestCase):
             root = Path(temp)
             model = root / "model"
             (model / ".cache").mkdir(parents=True)
+            (model / ".cache/huggingface").mkdir()
+            (model / ".cache/huggingface/metadata").write_bytes(b"m")
             (model / ".cache/data.bin").write_bytes(b"a" * 6)
             (model / "file.bin").write_bytes(b"b" * 4)
             context = root / "context"
@@ -98,17 +100,33 @@ class PrepareLayersTests(unittest.TestCase):
                 prepare_layers(
                     model,
                     context,
-                    layer_bytes=10,
+                    layer_bytes=11,
                 ),
-                [10],
+                [11],
             )
             self.assertEqual(
                 {
                     json.loads(line)
                     for line in (context / "layer-00.txt").read_text().splitlines()
                 },
-                {".cache/data.bin", "file.bin"},
+                {".cache/data.bin", ".cache/huggingface/metadata", "file.bin"},
             )
+
+    def test_hf_metadata_exclusion_does_not_exclude_other_cache_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            model = root / "model"
+            (model / ".cache/huggingface").mkdir(parents=True)
+            (model / ".cache/huggingface/metadata").write_text("metadata")
+            (model / ".cache/data.bin").write_bytes(b"data")
+            (model / "weights.bin").write_bytes(b"weights")
+            context = root / "context"
+            prepare_layers(model, context, exclude_hf_metadata=True)
+            self.assertEqual(
+                {json.loads(line) for line in (context / "layer-00.txt").read_text().splitlines()},
+                {".cache/data.bin", "weights.bin"},
+            )
+            self.assertTrue((model / ".cache/huggingface/metadata").exists())
 
     def test_rejects_symlinks_and_empty_downloads(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

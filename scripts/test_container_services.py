@@ -49,9 +49,8 @@ if tool == "docker" and args[0] == "start" and not os.environ.get("TEST_DOCKER_F
     root = Path(os.environ["TEST_LOG"]).parent
     sys.path.insert(0, str(root / "scripts"))
     from commit_file_layers import move_layer
-    sources = [Path(mounts[f"/layer-builder/source-{i}"])
-               for i in range(int(create_args[create_args.index("--source-count") + 1]))]
-    move_layer(Path(mounts["/layer-builder/manifest"]), sources, root / "fake-image" / args[-1],
+    source = Path(mounts["/layer-builder/source"])
+    move_layer(Path(mounts["/layer-builder/manifest"]), source, root / "fake-image" / args[-1],
                create_args[create_args.index("--cleanup") + 1] == "true")
 if tool == "gdown":
     output = Path(args[args.index("--output") + 1])
@@ -208,6 +207,11 @@ class ContainerServiceTests(unittest.TestCase):
                 commits = [e for e in entries if e["tool"] == "docker" and e["args"][0] == "commit"]
                 self.assertEqual(len(creates), 1)
                 self.assertEqual(len(commits), 1)
+                self.assertEqual(creates[0]["mounts"]["/layer-builder/source"], str(source))
+                self.assertFalse((source.parent / ".images" / source.name / "source").exists())
+                if kind == "hf":
+                    self.assertNotIn(".cache/huggingface/metadata", creates[0]["paths"])
+                    self.assertIn(".cache/payload", creates[0]["paths"])
                 for value in expected:
                     self.assertIn(value, commits[0]["args"])
                 self.assertFalse(any(e["args"][:2] == ["buildx", "build"] for e in entries))
@@ -300,7 +304,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.run_make("pull-hf2local", "HF_REPO=owner/model")
         self.run_make("push-hf2hub", "HF_REPO=owner/model", "PUSH=false")
         run = self.root / "build/hf/.images/model"
-        self.assertTrue((run / "source/weights.bin").exists())
+        self.assertFalse((run / "source").exists())
         self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 
@@ -313,7 +317,7 @@ class ContainerServiceTests(unittest.TestCase):
             "CLEANUP_LOCAL_FILES=true", success=False,
         )
         run = self.root / "build/hf/.images/model"
-        self.assertTrue((run / "source/weights.bin").exists())
+        self.assertFalse((run / "source").exists())
         self.assertTrue((self.root / "build/hf/model/weights.bin").exists())
         self.assertTrue((run / "context/layer-00.txt").exists())
 

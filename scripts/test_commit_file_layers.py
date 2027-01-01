@@ -1,7 +1,6 @@
 import argparse
 from contextlib import redirect_stdout
 import io
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,40 +17,33 @@ class CommitLayerTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
         self.original = root / "original"
-        self.filtered = root / "filtered"
         self.context = root / "context"
         self.original.mkdir()
-        self.filtered.mkdir()
         for name in ("a.bin", "b.bin"):
             (self.original / name).write_bytes(name.encode())
-            os.link(self.original / name, self.filtered / name)
-        prepare_layers(self.filtered, self.context, layer_bytes=5)
+        prepare_layers(self.original, self.context, layer_bytes=5)
 
-    def test_move_removes_all_source_links_and_logs_each_file(self) -> None:
+    def test_move_removes_source_and_logs_each_file(self) -> None:
         destination = self.context.parent / "image"
         output = io.StringIO()
         with redirect_stdout(output):
             move_layer(
-                self.context / "layer-00.txt", [self.filtered, self.original], destination, True,
+                self.context / "layer-00.txt", self.original, destination, True,
             )
         self.assertEqual((destination / "a.bin").read_bytes(), b"a.bin")
-        for path in (self.original / "a.bin", self.filtered / "a.bin"):
-            self.assertFalse(path.exists())
+        self.assertFalse((self.original / "a.bin").exists())
         self.assertTrue((self.original / "b.bin").exists())
         self.assertIn("Moving ", output.getvalue())
         self.assertIn("Moved a.bin", output.getvalue())
-        self.assertEqual(output.getvalue().count("Removed source link:"), 1)
 
-    def test_changed_source_is_not_deleted(self) -> None:
+    def test_missing_source_is_rejected(self) -> None:
         (self.original / "a.bin").unlink()
-        (self.original / "a.bin").write_bytes(b"replacement")
         with self.assertRaisesRegex(ValueError, "Source changed"):
             move_layer(
-                self.context / "layer-00.txt", [self.filtered, self.original],
+                self.context / "layer-00.txt", self.original,
                 self.context.parent / "image", True,
             )
-        self.assertEqual((self.original / "a.bin").read_bytes(), b"replacement")
-        self.assertTrue((self.filtered / "a.bin").exists())
+        self.assertTrue((self.original / "b.bin").exists())
 
     def test_commit_failure_preserves_recovery_state_and_stops(self) -> None:
         calls = []
@@ -63,7 +55,7 @@ class CommitLayerTests(unittest.TestCase):
             return ""
 
         args = argparse.Namespace(
-            source_dir=self.original, filtered_dir=self.filtered, context_dir=self.context,
+            source_dir=self.original, context_dir=self.context,
             destination="/hf_hub/model", image="example/model:tag", push="true",
             cleanup=True, partition=False, layers_per_image=3, gdrive=False,
         )
@@ -81,18 +73,17 @@ class CommitLayerTests(unittest.TestCase):
     def test_copy_mode_retains_all_sources(self) -> None:
         destination = self.context.parent / "image"
         move_layer(
-            self.context / "layer-00.txt", [self.filtered, self.original], destination, False,
+            self.context / "layer-00.txt", self.original, destination, False,
         )
         self.assertEqual((destination / "a.bin").read_bytes(), b"a.bin")
-        for path in (self.original / "a.bin", self.filtered / "a.bin"):
-            self.assertTrue(path.exists())
+        self.assertTrue((self.original / "a.bin").exists())
 
     def test_metadata_preserves_dollar_and_unicode(self) -> None:
         self.assertEqual(env_change("FILE_NAME", "café $file.bin"), 'ENV FILE_NAME="café \\$file.bin"')
 
     def test_invalid_destination_fails_before_docker_operations(self) -> None:
         args = argparse.Namespace(
-            source_dir=self.original, filtered_dir=self.filtered, context_dir=self.context,
+            source_dir=self.original, context_dir=self.context,
             destination="/hf_hub", image="example/model:tag", push="false",
             cleanup=True, partition=False, layers_per_image=3, gdrive=False,
         )
@@ -104,7 +95,7 @@ class CommitLayerTests(unittest.TestCase):
 
     def test_invalid_image_fails_before_docker_operations(self) -> None:
         args = argparse.Namespace(
-            source_dir=self.original, filtered_dir=self.filtered, context_dir=self.context,
+            source_dir=self.original, context_dir=self.context,
             destination="/data", image="example/model:bad:tag", push="false",
             cleanup=True, partition=False, layers_per_image=3, gdrive=False,
         )
@@ -122,7 +113,7 @@ class CommitLayerTests(unittest.TestCase):
             return "deprecated flag warning\nsha256:" + "a" * 64 if capture else ""
 
         args = argparse.Namespace(
-            source_dir=self.original, filtered_dir=self.filtered, context_dir=self.context,
+            source_dir=self.original, context_dir=self.context,
             destination="/data", image="example/model:tag", push="false",
             cleanup=False, partition=False, layers_per_image=3, gdrive=False,
         )

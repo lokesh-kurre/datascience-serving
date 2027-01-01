@@ -24,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- HF image manifests reference the download directory directly, without
+  hard-linked staging; Google Drive and offline builds already do so.
 - HF, Drive, and offline image builds reuse locked, stable workspaces instead of
   random run directories, while protecting original sources during staging refresh.
 - Each image/partition retains its own Dockerfile, including after cleanup.

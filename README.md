@@ -113,10 +113,10 @@ overwriting the same workspace; overlapping sources, symlinks, and unowned
 generated paths are rejected.
 
 Downloads finish before grouping. The helpers create JSON-lines `layer-XX.txt`
-manifests and hard-linked staging, which requires source and staging on the
-**same filesystem**. Each layer runs in a container with host bind mounts and
+manifests and mount the original source directory directly, without staging
+model files. Each layer runs in a container with host bind mounts and
 is committed before the next layer. With cleanup enabled, each file is moved
-into the container and its remaining source links are deleted immediately.
+into the container and removed from the source directory immediately.
 Otherwise files are copied and retained. Moves, copies, and deletions are logged.
 The final image contains all files directly in the destination directory; no
 Dockerfile, model build context, or runtime merging is required.
@@ -135,6 +135,8 @@ commands and tokens are not printed.
 Cross-filesystem moves copy before deleting, and Docker commits and pushes may
 need additional disk space. This is not a one-copy peak guarantee. If a move,
 commit, or push fails, already moved source files are not restored automatically.
+Disk checks on the source filesystem before and after each commit help diagnose
+space use; Docker may use a different filesystem, and caches also consume space.
 The workspace's `.commit-build.json` records the last committed image and the
 current container for manual recovery; the container and intermediate images
 are retained. Recover the files or redownload them, then remove the state file

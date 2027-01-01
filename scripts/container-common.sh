@@ -110,7 +110,6 @@ PY
 build_layered_image() {
     local source_dir="$1" context_dir="$2" destination_dir="$3" output_image="$4"
     local metadata="${5:-}"
-    local cleanup_source_dir="${6:-$source_dir}"
     validate_local_cleanup
     validate_image_partitioning
     case "${PUSH:-true}" in
@@ -120,13 +119,15 @@ build_layered_image() {
     esac
     run_step "Checking free disk space before grouping model files" \
         df -h "$source_dir" "$ROOT_DIR"
+    local -a prepare_args=()
+    [[ "$metadata" != hf ]] || prepare_args+=(--exclude-hf-metadata)
     run_step "Preparing size-limited model layers and file manifests" \
         "$PYTHON" "$ROOT_DIR/scripts/prepare_file_layers.py" \
         --source-dir "$source_dir" --context-dir "$context_dir" \
-        --layer-bytes "${LAYER_BYTES:-20000000000}"
+        --layer-bytes "${LAYER_BYTES:-20000000000}" "${prepare_args[@]}"
     report_build_usage "$source_dir" "$context_dir"
     local -a args=(
-        --source-dir "$cleanup_source_dir" --filtered-dir "$source_dir"
+        --source-dir "$source_dir"
         --context-dir "$context_dir" --destination "$destination_dir"
         --image "$output_image" --push "${PUSH:-true}"
         --layers-per-image "${LAYERS_PER_IMAGE:-3}"
