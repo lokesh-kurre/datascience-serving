@@ -45,11 +45,17 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
-          LAYER_BYTES: "5000000000"
+          LAYER_BYTES: "10000000000"
         run: |
           echo "Disk capacity before downloading the Hugging Face model"
           df -h
           make pull-hf2local
+          echo "Disk and model size after the Hugging Face download"
+          df -h
+          du -sh -- "build/hf/${HF_REPO##*/}"
           echo "Disk capacity before building and pushing the Hugging Face image"
           df -h
           make push-hf2hub
+          echo "Disk and model size after building and pushing the Hugging Face image"
+          df -h
+          du -sh -- "build/hf/${HF_REPO##*/}"

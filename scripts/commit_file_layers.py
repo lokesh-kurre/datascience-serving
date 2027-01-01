@@ -45,9 +45,9 @@ def checked_paths(relative: Path, roots: list[Path]) -> list[Path]:
 
 
 def move_layer(
-    manifest: Path, staged: Path, sources: list[Path], destination: Path, cleanup: bool,
+    manifest: Path, sources: list[Path], destination: Path, cleanup: bool,
 ) -> None:
-    roots = [staged.resolve(strict=True), *(source.resolve(strict=True) for source in sources)]
+    roots = [source.resolve(strict=True) for source in sources]
     entries = []
     for line in manifest.read_text(encoding="utf-8").splitlines():
         name = json.loads(line)
@@ -102,10 +102,9 @@ def build(args: argparse.Namespace) -> None:
     )
     if not manifests or any(
         manifest.name != f"layer-{index:02d}.txt"
-        or not (context / f"layers/{index:04d}").is_dir()
         for index, manifest in enumerate(manifests)
     ):
-        raise ValueError("Prepared layer manifests must be contiguous and have staged directories")
+        raise ValueError("Prepared layer manifests must be contiguous")
     state_path = context.parent / ".commit-build.json"
     if state_path.exists() or state_path.is_symlink():
         raise ValueError(f"Unfinished commit build: {state_path}")
@@ -160,7 +159,7 @@ def build(args: argparse.Namespace) -> None:
     try:
         script = Path(__file__).resolve(strict=True)
         nonce = uuid.uuid4().hex
-        sentinel = context / ".host-check"
+        sentinel = context.parent / ".host-check"
         sentinel.write_text(nonce, encoding="utf-8")
         for part, selected in enumerate(partitions):
             current_image = "python:3.10"
@@ -171,11 +170,13 @@ def build(args: argparse.Namespace) -> None:
                 index = int(manifest.stem.removeprefix("layer-"))
                 current_image = commit_layer(
                     args, state, save_state, current_image, manifest, context,
-                    sources, destination, script, sentinel, nonce, index,
+                    sources, destination, script, sentinel, nonce,
                 )
+                report_build_usage(sources[0], context)
             command("docker", "tag", current_image, image)
             if args.push == "true":
                 command("docker", "push", image)
+                report_build_usage(sources[0], context)
             print(f"Image: {image}\nData directory: {destination}\nModel-data layers: {len(selected)}", flush=True)
             if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
                 with Path(summary).open("a", encoding="utf-8") as stream:
@@ -199,9 +200,9 @@ def build(args: argparse.Namespace) -> None:
 def commit_layer(
     args: argparse.Namespace, state: dict, save_state, current_image: str, manifest: Path,
     context: Path, sources: list[Path], destination: str, script: Path, sentinel: Path,
-    nonce: str, index: int,
+    nonce: str,
 ) -> str:
-    layer = context / f"layers/{index:04d}"
+    index = int(manifest.stem.removeprefix("layer-"))
     name = f"model-layer-{uuid.uuid4().hex}"
     state.update(base=current_image, container=name, layer=index)
     save_state()
@@ -209,7 +210,6 @@ def commit_layer(
     print(manifest.read_text(encoding="utf-8"), end="", flush=True)
     command(
         "docker", "create", "--name", name, "--network", "none",
-        "--mount", mount(layer, "/layer-builder/staged", readonly=not args.cleanup),
         *(item for i, source in enumerate(sources)
           for item in ("--mount", mount(source, f"/layer-builder/source-{i}", readonly=not args.cleanup))),
         "--mount", mount(manifest, "/layer-builder/manifest", readonly=True),
@@ -232,7 +232,7 @@ def commit_layer(
         for key in ("FILE_ID", "FILE_NAME", "IS_FOLDER"):
             metadata += ["--change", env_change(key, os.environ["GDRIVE_" + key])]
     output = command(
-        "docker", "commit", "--pause=false", "--change", "ENTRYPOINT []", *metadata,
+        "docker", "commit", "--no-pause", "--change", "ENTRYPOINT []", *metadata,
         "--change", f"CMD {cmd}", name, capture=True,
     )
     lines = output.splitlines()
@@ -245,9 +245,17 @@ def commit_layer(
     state.update(container=None)
     save_state()
     if args.cleanup:
-        shutil.rmtree(layer)
         manifest.unlink()
     return current_image
+
+
+def report_build_usage(model_dir: Path, context_dir: Path) -> None:
+    print("\nDisk usage after model layer build step", flush=True)
+    command("df", "-h", str(model_dir), str(context_dir))
+    print("Model source size:", flush=True)
+    command("du", "-sh", str(model_dir))
+    print("Build context size:", flush=True)
+    command("du", "-sh", str(context_dir))
 
 
 def main() -> None:
@@ -273,7 +281,7 @@ def main() -> None:
         if Path("/layer-builder/host-check").read_text(encoding="utf-8") != args.host_check:
             raise ValueError("Docker daemon does not see this build's host files")
         move_layer(
-            Path("/layer-builder/manifest"), Path("/layer-builder/staged"),
+            Path("/layer-builder/manifest"),
             [Path(f"/layer-builder/source-{i}") for i in range(args.source_count)],
             args.destination, args.cleanup == "true",
         )

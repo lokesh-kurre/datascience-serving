@@ -51,8 +51,7 @@ if tool == "docker" and args[0] == "start" and not os.environ.get("TEST_DOCKER_F
     from commit_file_layers import move_layer
     sources = [Path(mounts[f"/layer-builder/source-{i}"])
                for i in range(int(create_args[create_args.index("--source-count") + 1]))]
-    move_layer(Path(mounts["/layer-builder/manifest"]), Path(mounts["/layer-builder/staged"]),
-               sources, root / "fake-image" / args[-1],
+    move_layer(Path(mounts["/layer-builder/manifest"]), sources, root / "fake-image" / args[-1],
                create_args[create_args.index("--cleanup") + 1] == "true")
 if tool == "gdown":
     output = Path(args[args.index("--output") + 1])
@@ -477,11 +476,11 @@ class ContainerServiceTests(unittest.TestCase):
                 docker_entry = entries[-2]
                 self.assertEqual(docker_entry["args"], ["system", "prune", "--all", "--force"])
 
-    def test_hf_workflow_limits_model_layers_to_five_gb(self) -> None:
+    def test_hf_workflow_limits_model_layers_to_ten_gb(self) -> None:
         workflow = (REPOSITORY / ".github/workflows/push-hf-models-to-dockerhub.yml").read_text()
         step = workflow.split("      - name: Copy Hugging Face Model\n", 1)[1]
         environment = step.split("        run: |", 1)[0]
-        self.assertIn('          LAYER_BYTES: "5000000000"\n', environment)
+        self.assertIn('          LAYER_BYTES: "10000000000"\n', environment)
 
     def test_workspace_refresh_preserves_sources_and_rejects_unowned_paths(self) -> None:
         source = self.root / "offline"
