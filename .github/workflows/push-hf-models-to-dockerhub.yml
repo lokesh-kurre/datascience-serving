@@ -44,6 +44,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
+          LAYER_BYTES: "6000000000"
         run: |
           echo "Disk capacity before downloading the Hugging Face model"
           df -h
