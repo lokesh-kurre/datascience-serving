@@ -22,6 +22,16 @@ run_step() {
     "$@"
 }
 
+report_build_usage() {
+    local model_dir="$1" context_dir="$2"
+    printf '\nDisk usage after build step\n'
+    df -h "$model_dir" "$context_dir"
+    printf 'Model source size:\n'
+    du -sh -- "$model_dir"
+    printf 'Build context size:\n'
+    du -sh -- "$context_dir"
+}
+
 validate_local_cleanup() {
     case "${CLEANUP_LOCAL_FILES:-false}" in
         true|false) ;;
@@ -114,6 +124,7 @@ build_layered_image() {
         "$PYTHON" "$ROOT_DIR/scripts/prepare_file_layers.py" \
         --source-dir "$source_dir" --context-dir "$context_dir" \
         --layer-bytes "${LAYER_BYTES:-20000000000}"
+    report_build_usage "$source_dir" "$context_dir"
     local -a args=(
         --source-dir "$cleanup_source_dir" --filtered-dir "$source_dir"
         --context-dir "$context_dir" --destination "$destination_dir"
@@ -129,4 +140,5 @@ build_layered_image() {
     run_step "Checking free disk space before building image $output_image" df -h "$source_dir" "$ROOT_DIR"
     run_step "Building model layers with Docker commits" \
         "$PYTHON" "$ROOT_DIR/scripts/commit_file_layers.py" "${args[@]}"
+    report_build_usage "$source_dir" "$context_dir"
 }

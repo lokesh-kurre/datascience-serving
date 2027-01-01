@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,7 +7,7 @@ from prepare_file_layers import LAYER_BYTES, prepare_layers
 
 
 class PrepareLayersTests(unittest.TestCase):
-    def test_batches_preserve_files_without_duplicate_staging(self) -> None:
+    def test_batches_write_manifests_without_staging_payloads(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             model = root / "model"
@@ -28,31 +27,18 @@ class PrepareLayersTests(unittest.TestCase):
             sizes = prepare_layers(model, context, layer_bytes=10)
 
             self.assertEqual(sizes, [10, 10])
-            staged = {}
             manifests = sorted(context.glob("layer-*.txt"))
             self.assertEqual(
                 [path.name for path in manifests], ["layer-00.txt", "layer-01.txt"]
             )
-            for index, manifest in enumerate(manifests):
-                layer = context / f"layers/{index:04d}"
+            for manifest in manifests:
                 listed = [json.loads(line) for line in manifest.read_text().splitlines()]
                 self.assertEqual(len(listed), len(set(listed)))
-                self.assertEqual(
-                    {
-                        path.relative_to(layer).as_posix()
-                        for path in layer.rglob("*")
-                        if path.is_file()
-                    },
-                    {name for name in listed if (layer / name).is_file()},
-                )
-                for name in listed:
-                    path = layer / name
-                    if path.is_file():
-                        self.assertNotIn(name, staged)
-                        staged[name] = path.read_bytes()
-                        self.assertEqual(path.stat().st_ino, (model / name).stat().st_ino)
-            self.assertEqual(staged, contents)
-            self.assertTrue((context / "layers/0000/empty").is_dir())
+                self.assertTrue(all((model / name).exists() for name in listed))
+            self.assertEqual(
+                {path.name for path in context.iterdir()},
+                {"layer-00.txt", "layer-01.txt"},
+            )
             self.assertIn(
                 "empty",
                 [json.loads(line) for line in manifests[0].read_text().splitlines()],
@@ -90,7 +76,9 @@ class PrepareLayersTests(unittest.TestCase):
             self.assertEqual(
                 prepare_layers(model, root / "valid", layer_bytes=limit), [limit, 2]
             )
-            self.assertTrue(os.path.samefile(shard, root / "valid/layers/0000/weights.bin"))
+            self.assertEqual(
+                sorted(path.name for path in (root / "valid").iterdir()), ["layer-00.txt", "layer-01.txt"]
+            )
             with shard.open("r+b") as stream:
                 stream.truncate(limit + 1)
             with self.assertRaisesRegex(ValueError, "exceeding.*20000000000-byte layer limit"):

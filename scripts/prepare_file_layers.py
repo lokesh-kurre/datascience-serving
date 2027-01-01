@@ -65,17 +65,6 @@ def prepare_layers(
 
     context_dir.mkdir(parents=True, exist_ok=False)
     for index, batch in enumerate(batches):
-        layer_name = f"layers/{index:04d}"
-        layer_dir = context_dir / layer_name
-        layer_dir.mkdir(parents=True)
-        for path in batch:
-            target = layer_dir / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Keep staging on the download filesystem to avoid a second payload copy.
-            os.link(source_dir / path, target)
-        if index == 0:
-            for path in empty_dirs:
-                (layer_dir / path).mkdir(parents=True, exist_ok=True)
         manifest_name = f"layer-{index:02d}.txt"
         paths = batch + (empty_dirs if index == 0 else [])
         (context_dir / manifest_name).write_text(

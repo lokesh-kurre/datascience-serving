@@ -32,24 +32,23 @@ class CommitLayerTests(unittest.TestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             move_layer(
-                self.context / "layer-00.txt", self.context / "layers/0000",
-                [self.filtered, self.original], destination, True,
+                self.context / "layer-00.txt", [self.filtered, self.original], destination, True,
             )
         self.assertEqual((destination / "a.bin").read_bytes(), b"a.bin")
-        for path in (self.original / "a.bin", self.filtered / "a.bin", self.context / "layers/0000/a.bin"):
+        for path in (self.original / "a.bin", self.filtered / "a.bin"):
             self.assertFalse(path.exists())
         self.assertTrue((self.original / "b.bin").exists())
         self.assertIn("Moving ", output.getvalue())
         self.assertIn("Moved a.bin", output.getvalue())
-        self.assertEqual(output.getvalue().count("Removed source link:"), 2)
+        self.assertEqual(output.getvalue().count("Removed source link:"), 1)
 
     def test_changed_source_is_not_deleted(self) -> None:
         (self.original / "a.bin").unlink()
         (self.original / "a.bin").write_bytes(b"replacement")
         with self.assertRaisesRegex(ValueError, "Source changed"):
             move_layer(
-                self.context / "layer-00.txt", self.context / "layers/0000",
-                [self.filtered, self.original], self.context.parent / "image", True,
+                self.context / "layer-00.txt", [self.filtered, self.original],
+                self.context.parent / "image", True,
             )
         self.assertEqual((self.original / "a.bin").read_bytes(), b"replacement")
         self.assertTrue((self.filtered / "a.bin").exists())
@@ -82,11 +81,10 @@ class CommitLayerTests(unittest.TestCase):
     def test_copy_mode_retains_all_sources(self) -> None:
         destination = self.context.parent / "image"
         move_layer(
-            self.context / "layer-00.txt", self.context / "layers/0000",
-            [self.filtered, self.original], destination, False,
+            self.context / "layer-00.txt", [self.filtered, self.original], destination, False,
         )
         self.assertEqual((destination / "a.bin").read_bytes(), b"a.bin")
-        for path in (self.original / "a.bin", self.filtered / "a.bin", self.context / "layers/0000/a.bin"):
+        for path in (self.original / "a.bin", self.filtered / "a.bin"):
             self.assertTrue(path.exists())
 
     def test_metadata_preserves_dollar_and_unicode(self) -> None:
@@ -130,6 +128,9 @@ class CommitLayerTests(unittest.TestCase):
         )
         with patch("commit_file_layers.command", side_effect=fake_command):
             build(args)
+        commit = next(call for call in calls if call[1] == "commit")
+        self.assertIn("--no-pause", commit)
+        self.assertNotIn("--pause=false", commit)
         tag = next(call for call in calls if call[1] == "tag")
         self.assertEqual(tag[2], "sha256:" + "a" * 64)
 
