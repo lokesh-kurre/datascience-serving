@@ -15,6 +15,7 @@ def prepare_layers(
     source_dir: Path,
     context_dir: Path,
     layer_bytes: int = LAYER_BYTES,
+    exclude_hf_metadata: bool = False,
 ) -> list[int]:
     if layer_bytes <= 0:
         raise ValueError("Layer size must be positive")
@@ -27,6 +28,9 @@ def prepare_layers(
     empty_dirs: list[Path] = []
     for root, dirs, names in os.walk(source_dir, onerror=raise_walk_error):
         root_path = Path(root)
+        if exclude_hf_metadata and root_path == source_dir / ".cache":
+            dirs[:] = [name for name in dirs if name != "huggingface"]
+            names = [name for name in names if name != "huggingface"]
         dirs.sort()
         names.sort()
         for name in dirs + names:
@@ -82,8 +86,9 @@ def main() -> None:
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--context-dir", type=Path, required=True)
     parser.add_argument("--layer-bytes", type=int, default=LAYER_BYTES)
+    parser.add_argument("--exclude-hf-metadata", action="store_true")
     args = parser.parse_args()
-    prepare_layers(args.source_dir, args.context_dir, args.layer_bytes)
+    prepare_layers(args.source_dir, args.context_dir, args.layer_bytes, args.exclude_hf_metadata)
 
 
 if __name__ == "__main__":

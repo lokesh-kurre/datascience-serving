@@ -34,39 +34,36 @@ def env_change(name: str, value: str) -> str:
     return f"ENV {name}=" + json.dumps(value, ensure_ascii=False).replace("$", "\\$")
 
 
-def checked_paths(relative: Path, roots: list[Path]) -> list[Path]:
+def checked_path(relative: Path, root: Path) -> Path:
     if relative.is_absolute() or not relative.parts or ".." in relative.parts:
         raise ValueError(f"Invalid layer path: {relative}")
-    paths = [root / relative for root in roots]
-    for root, path in zip(roots, paths):
-        if path.is_symlink() or not path.resolve().is_relative_to(root):
-            raise ValueError(f"Unsafe layer path: {path}")
-    return paths
+    path = root / relative
+    if path.is_symlink() or not path.resolve().is_relative_to(root):
+        raise ValueError(f"Unsafe layer path: {path}")
+    return path
 
 
 def move_layer(
-    manifest: Path, sources: list[Path], destination: Path, cleanup: bool,
+    manifest: Path, source: Path, destination: Path, cleanup: bool,
 ) -> None:
-    roots = [source.resolve(strict=True) for source in sources]
+    root = source.resolve(strict=True)
     entries = []
     for line in manifest.read_text(encoding="utf-8").splitlines():
         name = json.loads(line)
         if not isinstance(name, str):
             raise ValueError("Layer paths must be strings")
         relative = Path(name)
-        paths = checked_paths(relative, roots)
-        if all(path.is_dir() for path in paths):
+        path = checked_path(relative, root)
+        if path.is_dir():
             entries.append((relative, True))
-        elif all(path.is_file() for path in paths) and all(
-            os.path.samefile(paths[0], path) for path in paths[1:]
-        ):
+        elif path.is_file():
             entries.append((relative, False))
         else:
             raise ValueError(f"Source changed since layer preparation: {relative}")
 
     destination.mkdir(parents=True, exist_ok=True)
     for relative, is_directory in entries:
-        paths = checked_paths(relative, roots)
+        path = checked_path(relative, root)
         target = destination / relative
         if not target.resolve().is_relative_to(destination.resolve()):
             raise ValueError(f"Unsafe destination path: {target}")
@@ -74,29 +71,24 @@ def move_layer(
             target.mkdir(parents=True, exist_ok=True)
             print(f"Created directory: {target}", flush=True)
             continue
-        if not all(path.is_file() and os.path.samefile(paths[0], path) for path in paths):
+        if not path.is_file():
             raise ValueError(f"Source changed since layer preparation: {relative}")
         if target.exists() or target.is_symlink():
             raise ValueError(f"Destination already exists: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
         if cleanup:
-            print(f"Moving {paths[0]} -> {target}", flush=True)
-            shutil.move(str(paths[0]), str(target))
+            print(f"Moving {path} -> {target}", flush=True)
+            shutil.move(str(path), str(target))
             print(f"Moved {relative}", flush=True)
-            for path in paths[1:]:
-                path.unlink()
-                print(f"Removed source link: {path}", flush=True)
         else:
-            print(f"Copying {paths[0]} -> {target}", flush=True)
-            shutil.copy2(paths[0], target)
+            print(f"Copying {path} -> {target}", flush=True)
+            shutil.copy2(path, target)
             print(f"Copied {relative}", flush=True)
 
 
 def build(args: argparse.Namespace) -> None:
     context = args.context_dir.resolve(strict=True)
     original = args.source_dir.resolve(strict=True)
-    filtered = args.filtered_dir.resolve(strict=True)
-    sources = [filtered] if original == filtered else [filtered, original]
     manifests = sorted(
         context.glob("layer-*.txt"), key=lambda path: int(path.stem.removeprefix("layer-"))
     )
@@ -170,13 +162,13 @@ def build(args: argparse.Namespace) -> None:
                 index = int(manifest.stem.removeprefix("layer-"))
                 current_image = commit_layer(
                     args, state, save_state, current_image, manifest, context,
-                    sources, destination, script, sentinel, nonce,
+                    original, destination, script, sentinel, nonce,
                 )
-                report_build_usage(sources[0], context)
+                report_build_usage(original, context)
             command("docker", "tag", current_image, image)
             if args.push == "true":
                 command("docker", "push", image)
-                report_build_usage(sources[0], context)
+                report_build_usage(original, context)
             print(f"Image: {image}\nData directory: {destination}\nModel-data layers: {len(selected)}", flush=True)
             if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
                 with Path(summary).open("a", encoding="utf-8") as stream:
@@ -199,7 +191,7 @@ def build(args: argparse.Namespace) -> None:
 
 def commit_layer(
     args: argparse.Namespace, state: dict, save_state, current_image: str, manifest: Path,
-    context: Path, sources: list[Path], destination: str, script: Path, sentinel: Path,
+    context: Path, source: Path, destination: str, script: Path, sentinel: Path,
     nonce: str,
 ) -> str:
     index = int(manifest.stem.removeprefix("layer-"))
@@ -210,16 +202,17 @@ def commit_layer(
     print(manifest.read_text(encoding="utf-8"), end="", flush=True)
     command(
         "docker", "create", "--name", name, "--network", "none",
-        *(item for i, source in enumerate(sources)
-          for item in ("--mount", mount(source, f"/layer-builder/source-{i}", readonly=not args.cleanup))),
+        "--mount", mount(source, "/layer-builder/source", readonly=not args.cleanup),
         "--mount", mount(manifest, "/layer-builder/manifest", readonly=True),
         "--mount", mount(script, "/layer-builder/worker.py", readonly=True),
         "--mount", mount(sentinel, "/layer-builder/host-check", readonly=True),
         "--entrypoint", "python", current_image, "-u", "/layer-builder/worker.py",
         "worker", "--destination", destination, "--host-check", nonce,
-        "--source-count", str(len(sources)), "--cleanup", str(args.cleanup).lower(),
+        "--cleanup", str(args.cleanup).lower(),
     )
     command("docker", "start", "--attach", name)
+    print("Disk capacity after moving or copying layer files, before commit:", flush=True)
+    command("df", "-h", str(source), str(context))
     cmd = json.dumps(["sh", "-c", 'echo \'Model image ready.\' && ls -la "${MODEL_DIR}"'])
     metadata = ["--change", env_change("MODEL_DIR", destination)]
     parts = Path(destination).parts
@@ -241,6 +234,8 @@ def commit_layer(
     current_image = lines[-1]
     state.update(base=current_image)
     save_state()
+    print("Disk capacity after commit, before removing the container:", flush=True)
+    command("df", "-h", str(source), str(context))
     command("docker", "rm", name)
     state.update(container=None)
     save_state()
@@ -264,10 +259,8 @@ def main() -> None:
     worker = subparsers.add_parser("worker")
     worker.add_argument("--destination", type=Path, required=True)
     worker.add_argument("--host-check", required=True)
-    worker.add_argument("--source-count", type=int, required=True)
     worker.add_argument("--cleanup", choices=("true", "false"), required=True)
     parser.add_argument("--source-dir", type=Path)
-    parser.add_argument("--filtered-dir", type=Path)
     parser.add_argument("--context-dir", type=Path)
     parser.add_argument("--destination")
     parser.add_argument("--image")
@@ -282,14 +275,14 @@ def main() -> None:
             raise ValueError("Docker daemon does not see this build's host files")
         move_layer(
             Path("/layer-builder/manifest"),
-            [Path(f"/layer-builder/source-{i}") for i in range(args.source_count)],
+            Path("/layer-builder/source"),
             args.destination, args.cleanup == "true",
         )
     else:
         if any(value is None for value in (
-            args.source_dir, args.filtered_dir, args.context_dir, args.destination, args.image, args.push,
+            args.source_dir, args.context_dir, args.destination, args.image, args.push,
         )):
-            parser.error("build requires --source-dir, --filtered-dir, --context-dir, --destination, --image and --push")
+            parser.error("build requires --source-dir, --context-dir, --destination, --image and --push")
         if args.layers_per_image <= 0:
             parser.error("--layers-per-image must be positive")
         build(args)

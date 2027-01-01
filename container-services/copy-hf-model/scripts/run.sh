@@ -37,27 +37,5 @@ HF_WORK_DIR="${HF_WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/hf}"
 [[ "$HF_WORK_DIR" == /* ]] || HF_WORK_DIR="$ROOT_DIR/$HF_WORK_DIR"
 workspace_dir="$HF_WORK_DIR/.images/${HF_REPO##*/}"
 prepare_layered_workspace "$local_dir" "$workspace_dir"
-source_dir="$workspace_dir/source"
-run_step "Checking free disk space before staging Hugging Face files" df -h "$HF_WORK_DIR" "$ROOT_DIR"
-run_step "Hard-linking model files for packaging while excluding Hugging Face download metadata" \
-    "$PYTHON" - "$local_dir" "$source_dir" <<'PY'
-import os
-from pathlib import Path
-import shutil
-import sys
-
-source = Path(sys.argv[1]).resolve(strict=True)
-destination = Path(sys.argv[2]).resolve()
-if source == destination or source in destination.parents:
-    raise ValueError("Build staging must be outside HF_LOCAL_DIR")
-
-def ignore_metadata(directory, names):
-    return ["huggingface"] if Path(directory) == source / ".cache" else []
-
-shutil.copytree(
-    source, destination, copy_function=os.link, symlinks=True, ignore=ignore_metadata
-)
-PY
-run_step "Checking free disk space after staging Hugging Face files" df -h "$HF_WORK_DIR" "$ROOT_DIR"
-build_layered_image "$source_dir" "$workspace_dir/context" "/hf_hub/${HF_REPO##*/}" \
-    "$output_image" "" "$local_dir"
+build_layered_image "$local_dir" "$workspace_dir/context" "/hf_hub/${HF_REPO##*/}" \
+    "$output_image" hf
