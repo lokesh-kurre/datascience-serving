@@ -25,7 +25,7 @@ source_dir="${GDRIVE_LOCAL_DIR:-$BUILD_DIR/gdrive/$GDRIVE_FILE_ID}"
 if [[ "$operation" == pull-local ]]; then
     require_command gdown
     mkdir -p -- "$source_dir"
-    run_step "Checking free disk space before the Google Drive download" df -h "$source_dir" "$ROOT_DIR"
+    report_disk_space "Checking free disk space before the Google Drive download" "$source_dir" "$ROOT_DIR"
     if [[ "$GDRIVE_IS_FOLDER" == true ]]; then
         run_step "Downloading the Google Drive folder into the persistent local directory" \
             gdown --folder --output "$source_dir/" "$GDRIVE_FILE_ID"
@@ -33,7 +33,7 @@ if [[ "$operation" == pull-local ]]; then
         run_step "Downloading the Google Drive file into the persistent local directory" \
             gdown --output "$source_dir/$GDRIVE_FILE_NAME" "$GDRIVE_FILE_ID"
     fi
-    run_step "Checking free disk space after the Google Drive download" df -h "$source_dir" "$ROOT_DIR"
+    report_disk_space "Checking free disk space after the Google Drive download" "$source_dir" "$ROOT_DIR"
     printf 'Downloaded %s to %s\n' "$GDRIVE_FILE_ID" "$source_dir"
     exit 0
 fi
@@ -46,6 +46,7 @@ output_image="${GDRIVE_OUTPUT_IMAGE:-${DOCKERHUB_USERNAME:-}/test:$tag}"
     fail "DOCKERHUB_USERNAME or GDRIVE_OUTPUT_IMAGE is required."
 GDRIVE_WORK_DIR="${GDRIVE_WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/gdrive}"
 [[ "$GDRIVE_WORK_DIR" == /* ]] || GDRIVE_WORK_DIR="$ROOT_DIR/$GDRIVE_WORK_DIR"
-workspace_dir="$GDRIVE_WORK_DIR/.images/$GDRIVE_FILE_ID"
+workspace_dir="$GDRIVE_WORK_DIR/.build"
 prepare_layered_workspace "$source_dir" "$workspace_dir"
-build_layered_image "$source_dir" "$workspace_dir/context" /data "$output_image" gdrive
+# Arguments: source files, manifest workspace, image destination, and image tag.
+build_layered_image "$source_dir" "$workspace_dir" /data "$output_image"

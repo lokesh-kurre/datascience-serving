@@ -15,29 +15,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Hugging Face, offline files, and slim Triton builds.
 - `sample.env` documenting all supported configuration settings with empty
   credentials and defaults grouped by service.
-- Model-data layers capped at 20 GB by default, JSON-lines `layer-XX.txt`
-  manifests, and generated bind-mounted Dockerfile copy steps.
+- Model-data layers capped at 10 decimal GB by default and JSON-lines
+  `layer-XX.txt` manifests.
 - Optional image partitioning with sequenced tags (`.00`, `.01`, ...), configurable
   layers per image, and independent pushing of each part.
-- Opt-in local source/staging cleanup after successful image export. Workflows
-  enable cleanup; the HF workflow enables configurable image partitioning.
+- Opt-in source cleanup during image builds. Both model workflows enable cleanup
+  and expose configurable image partitioning, disabled by default.
 
 ### Changed
 
 - `push-hf2hub` defaults to partitioning with two layers per image. Pushed
   partitions are removed locally and dangling images pruned immediately, while
   the tagged Python base stays cached. Step summaries list each generated tag.
-- HF image manifests reference the download directory directly, without
+- HF image builds mount the download directory directly, without
   hard-linked staging; Google Drive and offline builds already do so.
 - HF, Drive, and offline image builds reuse locked, stable workspaces instead of
-  random run directories, while protecting original sources during staging refresh.
-- Each image/partition retains its own Dockerfile, including after cleanup.
-  Builds print Dockerfiles and manifests and log copied paths.
+  random run directories. HF and Drive use `.build` under their work directories;
+  manifests are written directly into each workspace.
+- Build layers by committing containers that mount the original source files,
+  without generated Dockerfiles or model build contexts. Images retain the base
+  environment and entrypoint; the default command lists the destination.
+- Assign files to layers in natural path order using first-fit placement, and
+  report each layer's approximate size in decimal GB and exact bytes.
 - Model-image operations label disk checks and other major commands with their
-  purpose before execution, without logging authentication tokens.
+  purpose before execution, without logging authentication tokens. Disk checks
+  deduplicate paths on the same mount and report build-directory usage.
 - GitHub workflows print `df -h` disk capacity before each Make command.
-- Model builds use metadata-only main contexts and separate named BuildKit
-  contexts for selected layers, keeping model payloads out of the main context.
 - HF local downloads and image directories use the model basename:
   `build/hf/<model-basename>` and `/hf_hub/<model-basename>`. The full `HF_REPO`
   is still used to download from Hugging Face.
@@ -47,7 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   prefixes. Update existing configuration to use the names in `sample.env`.
 - Workflows invoke the same Make entry points used locally. Every Makefile
   includes the root `.env` and exports overridable configuration.
-- Downloads, staging, generated Dockerfiles, and temporary files default to the
+- Downloads, workspaces, manifests, and temporary files default to the
   ignored root build directory.
 - Triton sources and its wrapper Dockerfile moved into
   `container-services/build-slim-tritonserver`.
@@ -60,7 +63,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - HF and Google Drive build/push commands reuse local downloads instead of
   downloading into a fresh run directory. Workflows pull explicitly before pushing.
 - HF download metadata and Xet cache remain local; images exclude download
-  metadata, and cleanup removes all packaged hard links after successful export.
+  metadata, and cleanup moves packaged source files during the build.
 - HF commands read `HF_REPO` from the root `.env`, including download-only runs
   without command-line repository arguments.
 - Triton composition honors the shared `PYTHON` interpreter setting.
@@ -72,3 +75,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The vLLM model-image workflow and NGC-only sync workflow.
 - The Google Drive workflow's filename input; single files use their Drive ID.
 - Google Drive archive creation/extraction; packaged files remain under `/data`.
+- Intermediate `source` and `context` workspace directories and the build
+  recovery-state file. Failed builds can leave containers or images behind;
+  moved source files are not automatically restored.

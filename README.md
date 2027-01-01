@@ -88,7 +88,7 @@ These settings apply to HF, Google Drive, and offline model-image commands:
 | --- | --- | --- |
 | `PUSH` | `true` | Push images; `false` loads them locally; build targets force `false` |
 | `CLEANUP_LOCAL_FILES` | `false` | Delete original files immediately after each file is moved into a container |
-| `LAYER_BYTES` | `20000000000` | Maximum file-data bytes per model layer |
+| `LAYER_BYTES` | `10000000000` | Maximum file-data bytes per model layer |
 | `PARTITION_IMAGES` | `false` | Split model layers across sequenced images |
 | `LAYERS_PER_IMAGE` | `3` | Maximum model-data layers per partitioned image |
 | `BUILD_DIR` | Root `build/` | Downloads, staging, manifests, and temporary files |
@@ -109,28 +109,39 @@ for offline files. `HF_LOCAL_DIR` and `GDRIVE_LOCAL_DIR` select the persistent
 download directories used by both pull and build/push commands.
 Repositories with the same basename share this default local folder; override
 `HF_LOCAL_DIR` to keep them separate. Existing downloads are not moved automatically.
-HF images also use the basename under `/hf_hub`; `HF_MODEL` contains that basename.
-Offline `LOCAL_DESTINATION_DIR` defaults to `/data`; use `/hf_hub/<model-ID>` to also set
-the image's `HF_MODEL`. Relative offline source paths resolve from the repository
-root. Google Drive single files use their file ID as the filename; local Make
-runs may override it with `GDRIVE_FILE_NAME`.
+HF images also use the basename under `/hf_hub`.
+Offline `LOCAL_DESTINATION_DIR` defaults to `/data`. Relative offline source
+paths resolve from the repository root. Google Drive single files use their file
+ID as the filename; local Make runs may override it with `GDRIVE_FILE_NAME`.
 Staging directories can be overridden with `HF_WORK_DIR`, `GDRIVE_WORK_DIR`,
 and `LOCAL_WORK_DIR`.
-Builds reuse `HF_WORK_DIR/.images/<model-basename>`,
-`GDRIVE_WORK_DIR/.images/<file-ID>`, or `LOCAL_WORK_DIR`, without random run
+Builds reuse `HF_WORK_DIR/.build`,
+`GDRIVE_WORK_DIR/.build`, or `LOCAL_WORK_DIR`, without random run
 directories. Generated staging is refreshed on each build, while downloads stay
 in their local source directories. A lock prevents concurrent builds from
-overwriting the same workspace; overlapping sources, symlinks, and unowned
-generated paths are rejected.
+overwriting the same workspace; overlapping sources and unowned workspaces are
+rejected. The workspace is cleared before each build and layer manifests are
+written directly into it. Build usage reports show each immediate child of
+`BUILD_DIR`; custom source or workspace paths outside it are not included.
+Hugging Face and Google Drive builds each share one `.build` workspace across
+models or file IDs, respectively. Older `.images` workspaces are not removed
+automatically.
 
 Downloads finish before grouping. The helpers create JSON-lines `layer-XX.txt`
 manifests and mount the original source directory directly, without staging
-model files. Each layer runs in a container with host bind mounts and
+model files. Files are considered in natural path order and placed in the first
+layer with enough space, so layer order may not strictly follow path order.
+The output reports each layer's file count and approximate decimal GB to three
+decimal places, alongside its exact byte count.
+Each layer runs in a container with host bind mounts and
 is committed before the next layer. With cleanup enabled, each file is moved
 into the container and removed from the source directory immediately.
 Otherwise files are copied and retained. Moves, copies, and deletions are logged.
-The final image contains all files directly in the destination directory; no
-Dockerfile, model build context, or runtime merging is required.
+An unpartitioned image contains all files directly in the destination directory;
+each partition contains only its assigned files. No Dockerfile, model build
+context, or runtime merging is required.
+Images retain the base image's environment and entrypoint. Their default
+command lists the destination directory.
 Hugging Face download metadata under `.cache/huggingface` is excluded from images
 but retained locally, including when cleanup is enabled. `HF_XET_CACHE` is a
 persistent download cache; builds do not create a per-run Xet cache.
@@ -142,17 +153,16 @@ have access to the local workspace and downloads through bind mounts.
 Workflows print disk capacity before each Make command. Authentication
 commands and tokens are not printed.
 
-**Cleanup deletes original files before the build or push succeeds.**
-Cross-filesystem moves copy before deleting, and Docker commits and pushes may
-need additional disk space. This is not a one-copy peak guarantee. If a move,
-commit, or push fails, already moved source files are not restored automatically.
-Disk checks on the source filesystem before and after each commit help diagnose
-space use; Docker may use a different filesystem, and caches also consume space.
-The workspace's `.commit-build.json` records the last committed image and the
-current container for manual recovery; the container and intermediate images
-are retained. Recover the files or redownload them, then remove the state file
-before rebuilding. A failed push leaves the final image locally. HF download
-metadata and any Xet cache are not removed.
+The Hugging Face and Google Drive workflows enable cleanup to save runner disk
+space; after a failure, start a new workflow run to download the files again.
+Local commands retain source files by default.
+
+**When enabled, cleanup moves source files before the build or push succeeds.**
+Moved files are not restored on failure. Cross-filesystem moves and Docker may
+require additional disk space; Docker may use a different filesystem.
+Local retries clear the workspace automatically. A failed build may leave
+containers or intermediate images behind; a failed push leaves the image locally.
+HF download metadata and Xet cache are retained.
 
 ### Offline Partitioning
 

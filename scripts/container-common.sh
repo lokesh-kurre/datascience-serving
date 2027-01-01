@@ -22,14 +22,21 @@ run_step() {
     "$@"
 }
 
+report_disk_space() {
+    local purpose="$1" first_path="$2" second_path="$3"
+    local first_mount second_mount
+    local -a paths=("$first_path")
+    first_mount="$(stat -L -c %m -- "$first_path")"
+    second_mount="$(stat -L -c %m -- "$second_path")"
+    [[ "$first_mount" == "$second_mount" ]] || paths+=("$second_path")
+    run_step "$purpose" df -h "${paths[@]}"
+}
+
 report_build_usage() {
-    local model_dir="$1" context_dir="$2"
-    printf '\nDisk usage after build step\n'
-    df -h "$model_dir" "$context_dir"
-    printf 'Model source size:\n'
-    du -sh -- "$model_dir"
-    printf 'Build context size:\n'
-    du -sh -- "$context_dir"
+    local model_dir="$1" workspace_dir="$2"
+    report_disk_space "Disk usage after build step" "$model_dir" "$workspace_dir"
+    printf 'Build directory usage:\n'
+    du -hd1 -- "$BUILD_DIR"
 }
 
 validate_local_cleanup() {
@@ -44,7 +51,7 @@ validate_image_partitioning() {
         true|false) ;;
         *) fail "PARTITION_IMAGES must be true or false." ;;
     esac
-    [[ "${LAYER_BYTES:-20000000000}" =~ ^[1-9][0-9]*$ ]] ||
+    [[ "${LAYER_BYTES:-10000000000}" =~ ^[1-9][0-9]*$ ]] ||
         fail "LAYER_BYTES must be a positive integer."
     [[ "${LAYERS_PER_IMAGE:-3}" =~ ^[1-9][0-9]{0,8}$ ]] ||
         fail "LAYERS_PER_IMAGE must be a positive integer with at most nine digits."
@@ -83,32 +90,28 @@ import shutil
 import sys
 
 workspace = Path(sys.argv[1])
-state = workspace / ".commit-build.json"
-if state.exists() or state.is_symlink():
-    raise ValueError(f"Unfinished commit build; inspect {state} and recover its data before removing it")
 marker = workspace / ".layered-image-workspace"
 owned = "layered-image-workspace\n"
 if marker.is_symlink() or (marker.exists() and (
     not marker.is_file() or marker.read_text() != owned
 )):
     raise ValueError(f"Invalid build workspace marker: {marker}")
-directories = [workspace / "context", workspace / "source"]
-for path in directories:
-    if path.is_symlink():
-        raise ValueError(f"Unsafe generated workspace path: {path}")
-if not marker.exists() and any(path.exists() for path in directories):
+if not marker.exists() and any(workspace.iterdir()):
     raise ValueError(f"Refusing to overwrite unowned build files in {workspace}")
-if any(path.exists() and not path.is_dir() for path in directories):
-    raise ValueError("Generated staging paths must be directories")
-marker.write_text(owned)
-for path in directories:
-    if path.exists():
+for path in workspace.iterdir():
+    if path == marker:
+        continue
+    print(f"Removing workspace path: {path}", flush=True)
+    if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path)
+    else:
+        path.unlink()
+marker.write_text(owned)
 PY
 }
 
 build_layered_image() {
-    local source_dir="$1" context_dir="$2" destination_dir="$3" output_image="$4"
+    local source_dir="$1" workspace_dir="$2" destination_dir="$3" output_image="$4"
     local metadata="${5:-}"
     validate_local_cleanup
     validate_image_partitioning
@@ -117,29 +120,24 @@ build_layered_image() {
         false) ;;
         *) fail "PUSH must be true or false." ;;
     esac
-    run_step "Checking free disk space before grouping model files" \
-        df -h "$source_dir" "$ROOT_DIR"
-    local -a prepare_args=()
+    report_disk_space "Checking free disk space before grouping model files" "$source_dir" "$ROOT_DIR"
+    local -a prepare_args=(--owned-workspace)
     [[ "$metadata" != hf ]] || prepare_args+=(--exclude-hf-metadata)
     run_step "Preparing size-limited model layers and file manifests" \
         "$PYTHON" "$ROOT_DIR/scripts/prepare_file_layers.py" \
-        --source-dir "$source_dir" --context-dir "$context_dir" \
-        --layer-bytes "${LAYER_BYTES:-20000000000}" "${prepare_args[@]}"
-    report_build_usage "$source_dir" "$context_dir"
+        --source-dir "$source_dir" --workspace-dir "$workspace_dir" \
+        --layer-bytes "${LAYER_BYTES:-10000000000}" "${prepare_args[@]}"
+    report_build_usage "$source_dir" "$workspace_dir"
     local -a args=(
         --source-dir "$source_dir"
-        --context-dir "$context_dir" --destination "$destination_dir"
+        --workspace-dir "$workspace_dir" --destination "$destination_dir"
         --image "$output_image" --push "${PUSH:-true}"
         --layers-per-image "${LAYERS_PER_IMAGE:-3}"
     )
     [[ "${CLEANUP_LOCAL_FILES:-false}" == false ]] || args+=(--cleanup)
     [[ "${PARTITION_IMAGES:-false}" == false ]] || args+=(--partition)
-    if [[ "$metadata" == gdrive ]]; then
-        export GDRIVE_FILE_ID GDRIVE_FILE_NAME GDRIVE_IS_FOLDER
-        args+=(--gdrive)
-    fi
-    run_step "Checking free disk space before building image $output_image" df -h "$source_dir" "$ROOT_DIR"
+    report_disk_space "Checking free disk space before building image $output_image" "$source_dir" "$ROOT_DIR"
     run_step "Building model layers with Docker commits" \
         "$PYTHON" "$ROOT_DIR/scripts/commit_file_layers.py" "${args[@]}"
-    report_build_usage "$source_dir" "$context_dir"
+    report_build_usage "$source_dir" "$workspace_dir"
 }

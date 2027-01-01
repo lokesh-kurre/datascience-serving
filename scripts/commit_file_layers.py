@@ -30,10 +30,6 @@ def mount(source: Path, target: str, readonly: bool = False) -> str:
     return output.getvalue()
 
 
-def env_change(name: str, value: str) -> str:
-    return f"ENV {name}=" + json.dumps(value, ensure_ascii=False).replace("$", "\\$")
-
-
 def checked_path(relative: Path, root: Path) -> Path:
     if relative.is_absolute() or not relative.parts or ".." in relative.parts:
         raise ValueError(f"Invalid layer path: {relative}")
@@ -87,19 +83,16 @@ def move_layer(
 
 
 def build(args: argparse.Namespace) -> None:
-    context = args.context_dir.resolve(strict=True)
+    workspace = args.workspace_dir.resolve(strict=True)
     original = args.source_dir.resolve(strict=True)
     manifests = sorted(
-        context.glob("layer-*.txt"), key=lambda path: int(path.stem.removeprefix("layer-"))
+        workspace.glob("layer-*.txt"), key=lambda path: int(path.stem.removeprefix("layer-"))
     )
     if not manifests or any(
         manifest.name != f"layer-{index:02d}.txt"
         for index, manifest in enumerate(manifests)
     ):
         raise ValueError("Prepared layer manifests must be contiguous")
-    state_path = context.parent / ".commit-build.json"
-    if state_path.exists() or state_path.is_symlink():
-        raise ValueError(f"Unfinished commit build: {state_path}")
 
     destination = Path(args.destination)
     if (
@@ -139,39 +132,28 @@ def build(args: argparse.Namespace) -> None:
             output_image += ":latest"
         if len(tag) + len(f".{len(partitions) - 1:02d}") > 128:
             raise ValueError("Invalid partitioned image tag")
-    state = {"image": output_image, "base": "python:3.10", "container": None, "layer": None}
-
-    def save_state() -> None:
-        temporary = state_path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(state_path)
-
-    save_state()
     completed = False
     try:
         script = Path(__file__).resolve(strict=True)
         nonce = uuid.uuid4().hex
-        sentinel = context.parent / ".host-check"
+        sentinel = workspace / ".host-check"
         sentinel.write_text(nonce, encoding="utf-8")
         for part, selected in enumerate(partitions):
             current_image = "python:3.10"
             image = f"{output_image}.{part:02d}" if args.partition else output_image
-            state.update(image=image, base=current_image, container=None, layer=None)
-            save_state()
-            for manifest in selected:
-                index = int(manifest.stem.removeprefix("layer-"))
+            for index, manifest in enumerate(selected):
                 current_image = commit_layer(
-                    args, state, save_state, current_image, manifest, context,
-                    original, destination, script, sentinel, nonce,
+                    args, current_image, manifest, workspace,
+                    original, destination, script, sentinel, nonce, index == len(selected) - 1,
                 )
-                report_build_usage(original, context)
+                report_build_usage(original, workspace)
             command("docker", "tag", current_image, image)
             if args.push == "true":
                 command("docker", "push", image)
                 if args.partition:
                     command("docker", "rmi", image)
                     command("docker", "image", "prune", "-f")
-                report_build_usage(original, context)
+                report_build_usage(original, workspace)
             print(f"Image: {image}\nData directory: {destination}\nModel-data layers: {len(selected)}", flush=True)
             if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
                 with Path(summary).open("a", encoding="utf-8") as stream:
@@ -181,80 +163,80 @@ def build(args: argparse.Namespace) -> None:
                         f"- Model-data layers: {len(selected)}\n"
                     )
         sentinel.unlink()
-        state_path.unlink()
         completed = True
     finally:
         if not completed:
             print(
-                f"Build interrupted. Recovery state: {state_path}. "
-                "Committed image IDs and the current container are retained; "
-                "source files already moved may need recovery or redownload.",
+                "Build interrupted. Containers and intermediate images may be retained; "
+                "source files already moved are not restored automatically.",
                 file=sys.stderr, flush=True,
             )
 
 
 def commit_layer(
-    args: argparse.Namespace, state: dict, save_state, current_image: str, manifest: Path,
-    context: Path, source: Path, destination: str, script: Path, sentinel: Path,
-    nonce: str,
+    args: argparse.Namespace, current_image: str, manifest: Path,
+    workspace: Path, source: Path, destination: str, script: Path, sentinel: Path,
+    nonce: str, final_layer: bool,
 ) -> str:
     index = int(manifest.stem.removeprefix("layer-"))
     name = f"model-layer-{uuid.uuid4().hex}"
-    state.update(base=current_image, container=name, layer=index)
-    save_state()
     print(f"\nBuilding layer {index:02d} from {manifest}", flush=True)
     print(manifest.read_text(encoding="utf-8"), end="", flush=True)
     command(
-        "docker", "create", "--name", name, "--network", "none",
+        "docker", "create", "--name", name, "--interactive", "--network", "none",
         "--mount", mount(source, "/layer-builder/source", readonly=not args.cleanup),
         "--mount", mount(manifest, "/layer-builder/manifest", readonly=True),
         "--mount", mount(script, "/layer-builder/worker.py", readonly=True),
         "--mount", mount(sentinel, "/layer-builder/host-check", readonly=True),
-        "--entrypoint", "python", current_image, "-u", "/layer-builder/worker.py",
+        current_image,
+    )
+    command("docker", "start", name)
+    command(
+        "docker", "exec", name, "python", "-u", "/layer-builder/worker.py",
         "worker", "--destination", destination, "--host-check", nonce,
         "--cleanup", str(args.cleanup).lower(),
     )
-    command("docker", "start", "--attach", name)
-    print("Disk capacity after moving or copying layer files, before commit:", flush=True)
-    command("df", "-h", str(source), str(context))
-    cmd = json.dumps(["sh", "-c", 'echo \'Model image ready.\' && ls -la "${MODEL_DIR}"'])
-    metadata = ["--change", env_change("MODEL_DIR", destination)]
-    parts = Path(destination).parts
-    if "hf_hub" in parts:
-        model = "/".join(parts[parts.index("hf_hub") + 1:])
-        if not model:
-            raise ValueError("An hf_hub destination must include a model identifier")
-        metadata += ["--change", env_change("HF_MODEL", model)]
-    if args.gdrive:
-        for key in ("FILE_ID", "FILE_NAME", "IS_FOLDER"):
-            metadata += ["--change", env_change(key, os.environ["GDRIVE_" + key])]
-    output = command(
-        "docker", "commit", "--no-pause", "--change", "ENTRYPOINT []", *metadata,
-        "--change", f"CMD {cmd}", name, capture=True,
+    command("docker", "stop", "--time", "1", name)
+    report_disk_space(
+        "Disk capacity after moving or copying layer files, before commit:", source, workspace,
     )
+    commit_args = ["docker", "commit", "--no-pause"]
+    if final_layer:
+        cmd = json.dumps([
+            "sh", "-c", 'echo "Model image ready." && ls -la -- "$1"',
+            "model-list", destination,
+        ])
+        commit_args += ["--change", f"CMD {cmd}"]
+    output = command(*commit_args, name, capture=True)
     lines = output.splitlines()
     if not lines or not re.fullmatch(r"sha256:[0-9a-f]{64}", lines[-1]):
         raise ValueError("Docker commit did not return an image ID")
     current_image = lines[-1]
-    state.update(base=current_image)
-    save_state()
-    print("Disk capacity after commit, before removing the container:", flush=True)
-    command("df", "-h", str(source), str(context))
+    report_disk_space("Disk capacity after commit, before removing the container:", source, workspace)
     command("docker", "rm", name)
-    state.update(container=None)
-    save_state()
     if args.cleanup:
         manifest.unlink()
     return current_image
 
 
-def report_build_usage(model_dir: Path, context_dir: Path) -> None:
-    print("\nDisk usage after model layer build step", flush=True)
-    command("df", "-h", str(model_dir), str(context_dir))
-    print("Model source size:", flush=True)
-    command("du", "-sh", str(model_dir))
-    print("Build context size:", flush=True)
-    command("du", "-sh", str(context_dir))
+def report_disk_space(purpose: str, source: Path, workspace: Path) -> None:
+    command(
+        "bash", "-e", "-c",
+        'source "$1"; report_disk_space "$2" "$3" "$4"',
+        "report-disk-space",
+        str(Path(__file__).resolve().with_name("container-common.sh")),
+        purpose, str(source), str(workspace),
+    )
+
+
+def report_build_usage(model_dir: Path, workspace_dir: Path) -> None:
+    command(
+        "bash", "-e", "-c",
+        'source "$1"; report_build_usage "$2" "$3"',
+        "report-build-usage",
+        str(Path(__file__).resolve().with_name("container-common.sh")),
+        str(model_dir), str(workspace_dir),
+    )
 
 
 def main() -> None:
@@ -265,14 +247,13 @@ def main() -> None:
     worker.add_argument("--host-check", required=True)
     worker.add_argument("--cleanup", choices=("true", "false"), required=True)
     parser.add_argument("--source-dir", type=Path)
-    parser.add_argument("--context-dir", type=Path)
+    parser.add_argument("--workspace-dir", type=Path)
     parser.add_argument("--destination")
     parser.add_argument("--image")
     parser.add_argument("--push", choices=("true", "false"))
     parser.add_argument("--cleanup", action="store_true")
     parser.add_argument("--partition", action="store_true")
     parser.add_argument("--layers-per-image", type=int, default=3)
-    parser.add_argument("--gdrive", action="store_true")
     args = parser.parse_args()
     if args.operation == "worker":
         if Path("/layer-builder/host-check").read_text(encoding="utf-8") != args.host_check:
@@ -284,9 +265,9 @@ def main() -> None:
         )
     else:
         if any(value is None for value in (
-            args.source_dir, args.context_dir, args.destination, args.image, args.push,
+            args.source_dir, args.workspace_dir, args.destination, args.image, args.push,
         )):
-            parser.error("build requires --source-dir, --context-dir, --destination, --image and --push")
+            parser.error("build requires --source-dir, --workspace-dir, --destination, --image and --push")
         if args.layers_per_image <= 0:
             parser.error("--layers-per-image must be positive")
         build(args)

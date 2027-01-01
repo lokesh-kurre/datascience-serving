@@ -2,27 +2,36 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 
 
-LAYER_BYTES = 20_000_000_000
+LAYER_BYTES = 10_000_000_000
 
 
 def raise_walk_error(error: OSError) -> None:
     raise error
 
 
+def natural_path_key(path: Path) -> tuple[str | int, ...]:
+    return tuple(
+        int(part) if index % 2 else part
+        for index, part in enumerate(re.split(r"([0-9]+)", path.as_posix()))
+    )
+
+
 def prepare_layers(
     source_dir: Path,
-    context_dir: Path,
+    workspace_dir: Path,
     layer_bytes: int = LAYER_BYTES,
-    exclude_hf_metadata: bool = False,
+    exclude_hf_metadata: bool = True,
+    owned_workspace: bool = False,
 ) -> list[int]:
     if layer_bytes <= 0:
         raise ValueError("Layer size must be positive")
     source_dir = source_dir.resolve(strict=True)
-    context_dir = context_dir.resolve()
-    if context_dir == source_dir or source_dir in context_dir.parents:
-        raise ValueError("Build context must be outside the source directory")
+    workspace_dir = workspace_dir.resolve()
+    if workspace_dir == source_dir or source_dir in workspace_dir.parents:
+        raise ValueError("Build workspace must be outside the source directory")
 
     files: list[tuple[Path, int]] = []
     empty_dirs: list[Path] = []
@@ -56,7 +65,7 @@ def prepare_layers(
 
     batches: list[list[Path]] = []
     sizes: list[int] = []
-    for path, size in sorted(files, key=lambda item: (-item[1], item[0])):
+    for path, size in sorted(files, key=lambda item: (natural_path_key(item[0]), item[0])):
         for index, total in enumerate(sizes):
             if total + size <= layer_bytes:
                 break
@@ -67,28 +76,44 @@ def prepare_layers(
         batches[index].append(path)
         sizes[index] += size
 
-    context_dir.mkdir(parents=True, exist_ok=False)
+    if owned_workspace:
+        marker = workspace_dir / ".layered-image-workspace"
+        if (
+            marker.is_symlink() or not marker.is_file()
+            or marker.read_text() != "layered-image-workspace\n"
+            or set(workspace_dir.iterdir()) != {marker}
+        ):
+            raise ValueError(f"Build workspace must be owned and empty: {workspace_dir}")
+    else:
+        workspace_dir.mkdir(parents=True, exist_ok=False)
     for index, batch in enumerate(batches):
         manifest_name = f"layer-{index:02d}.txt"
         paths = batch + (empty_dirs if index == 0 else [])
-        (context_dir / manifest_name).write_text(
+        (workspace_dir / manifest_name).write_text(
             "".join(json.dumps(path.as_posix()) + "\n" for path in paths),
             encoding="utf-8",
         )
-        print(f"{manifest_name}: {len(batch)} files, {sizes[index]} bytes")
+        print(
+            f"{manifest_name}: {len(batch)} files, "
+            f"approximately {sizes[index] / 1_000_000_000:.3f} GB ({sizes[index]} bytes)"
+        )
     return sizes
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Prepare intermediate file layers (20 GB of file data per layer by default)."
+        description="Prepare intermediate file layers (10 GB of file data per layer by default)."
     )
     parser.add_argument("--source-dir", type=Path, required=True)
-    parser.add_argument("--context-dir", type=Path, required=True)
+    parser.add_argument("--workspace-dir", type=Path, required=True)
     parser.add_argument("--layer-bytes", type=int, default=LAYER_BYTES)
     parser.add_argument("--exclude-hf-metadata", action="store_true")
+    parser.add_argument("--owned-workspace", action="store_true")
     args = parser.parse_args()
-    prepare_layers(args.source_dir, args.context_dir, args.layer_bytes, args.exclude_hf_metadata)
+    prepare_layers(
+        args.source_dir, args.workspace_dir, args.layer_bytes,
+        args.exclude_hf_metadata, args.owned_workspace,
+    )
 
 
 if __name__ == "__main__":

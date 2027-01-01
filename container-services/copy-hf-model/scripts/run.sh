@@ -35,7 +35,7 @@ output_image="${HF_OUTPUT_IMAGE:-${DOCKERHUB_USERNAME:-}/test:${HF_REPO##*/}}"
     fail "DOCKERHUB_USERNAME or HF_OUTPUT_IMAGE is required."
 HF_WORK_DIR="${HF_WORK_DIR:-${BUILD_DIR:-$ROOT_DIR/build}/hf}"
 [[ "$HF_WORK_DIR" == /* ]] || HF_WORK_DIR="$ROOT_DIR/$HF_WORK_DIR"
-workspace_dir="$HF_WORK_DIR/.images/${HF_REPO##*/}"
+workspace_dir="$HF_WORK_DIR/.build"
 prepare_layered_workspace "$local_dir" "$workspace_dir"
-build_layered_image "$local_dir" "$workspace_dir/context" "/hf_hub/${HF_REPO##*/}" \
+build_layered_image "$local_dir" "$workspace_dir" "/hf_hub/${HF_REPO##*/}" \
     "$output_image" hf
