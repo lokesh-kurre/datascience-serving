@@ -3,6 +3,7 @@ ROOT_DIR ?= $(abspath ../..)
 
 HF_REPO ?=
 HF_TOKEN ?=
+HF_DRY_RUN ?= false
 DOCKERHUB_USERNAME ?= lokeshkurre
 DOCKERHUB_TOKEN ?=
 HF_OUTPUT_IMAGE ?= $(DOCKERHUB_USERNAME)/test:$(notdir $(HF_REPO))
@@ -26,6 +27,7 @@ help:
 	@echo "Build only: make build-hf-image (existing HF_LOCAL_DIR; no download or publishing)"
 	@echo "Optional: HF_TOKEN HF_OUTPUT_IMAGE HF_LOCAL_DIR HF_WORK_DIR PUSH=false CLEANUP_LOCAL_FILES=true"
 	@echo "Download only: make pull-hf2local HF_REPO=owner/model HF_LOCAL_DIR=/path/to/files"
+	@echo "Preview only: make pull-hf2local HF_REPO=owner/model HF_DRY_RUN=true"
 
 run:
 	@bash "$(ROOT_DIR)/container-services/copy-hf-model/scripts/run.sh"

@@ -17,10 +17,19 @@ local_dir="${HF_LOCAL_DIR:-$BUILD_DIR/hf/${HF_REPO##*/}}"
 [[ "$local_dir" == /* ]] || local_dir="$ROOT_DIR/$local_dir"
 if [[ "$operation" == pull-local ]]; then
     require_command hf
+    case "${HF_DRY_RUN:-false}" in
+        true|false) ;;
+        *) fail "HF_DRY_RUN must be true or false." ;;
+    esac
     export HF_TOKEN="${HF_TOKEN:-}"
     export HF_XET_CACHE="${HF_XET_CACHE:-$BUILD_DIR/hf/xet-cache}"
     mkdir -p -- "$local_dir"
     run_step "Checking free disk space before the Hugging Face download" df -h "$local_dir"
+    run_step "Listing Hugging Face files and download sizes before downloading" \
+        hf download "$HF_REPO" --local-dir "$local_dir" --dry-run
+    if [[ "${HF_DRY_RUN:-false}" == true ]]; then
+        exit 0
+    fi
     run_step "Downloading Hugging Face repository $HF_REPO into the persistent local directory" \
         hf download "$HF_REPO" --local-dir "$local_dir"
     printf 'Downloaded %s to %s\n' "$HF_REPO" "$local_dir"

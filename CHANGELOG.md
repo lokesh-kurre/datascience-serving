@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   credentials and defaults grouped by service.
 - Model-data layers capped at 10 decimal GB by default and JSON-lines
   `layer-XX.txt` manifests.
+- Hugging Face download previews using `hf download --dry-run` before each pull;
+  `HF_DRY_RUN=true` previews without downloading model files.
 - Optional image partitioning with sequenced tags (`.00`, `.01`, ...), configurable
   layers per image, and independent pushing of each part.
 - Opt-in source cleanup during image builds. Both model workflows enable cleanup

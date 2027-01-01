@@ -62,7 +62,7 @@ if tool == "gdown":
         (output / ".cache/payload").write_text("data")
     else:
         output.write_bytes(b"weights")
-if tool == "hf":
+if tool == "hf" and "--dry-run" not in args:
     output = Path(args[args.index("--local-dir") + 1])
     (output / ".cache/huggingface").mkdir(parents=True, exist_ok=True)
     (output / ".cache/huggingface/metadata").write_text("metadata")
@@ -79,6 +79,8 @@ if tool == "stat":
         print(os.environ["TEST_SOURCE_MOUNT"])
 with Path(os.environ["TEST_LOG"]).open("a") as stream:
     stream.write(json.dumps(entry) + "\\n")
+if tool == "hf" and "--dry-run" in args and os.environ.get("TEST_HF_DRY_RUN_FAIL"):
+    sys.exit(7)
 if tool == "custom-python":
     os.execv(sys.executable, [sys.executable, *args])
 if tool == "docker" and args[0] == "commit" and os.environ.get("TEST_DOCKER_FAIL_COMMIT"):
@@ -152,6 +154,7 @@ class ContainerServiceTests(unittest.TestCase):
         )
         for name in (
             "ROOT_DIR", "BUILD_DIR", "TMPDIR", "PYTHONPYCACHEPREFIX", "HF_REPO", "HF_TOKEN", "HF_LOCAL_DIR",
+            "HF_DRY_RUN",
             "HF_WORK_DIR", "GDRIVE_WORK_DIR", "LOCAL_WORK_DIR",
             "LOCAL_OUTPUT_IMAGE", "TRITON_OUTPUT_IMAGE", "TRITON_WRAPPER_IMAGE",
             "TRITON_TAG", "TRITON_BACKENDS", "TRITON_REPOAGENTS",
@@ -162,7 +165,7 @@ class ContainerServiceTests(unittest.TestCase):
             "GDRIVE_LOCAL_DIR",
             "HF_OUTPUT_IMAGE", "TRITON_SRC", "TRITON_FULL_IMAGE", "TRITON_MIN_IMAGE",
             "TRITON_DOCKERFILE_DIR",
-            "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL", "TEST_DOCKER_FAIL_COMMIT",
+            "CLEANUP_LOCAL_FILES", "TEST_DOCKER_FAIL", "TEST_DOCKER_FAIL_COMMIT", "TEST_HF_DRY_RUN_FAIL",
             "LOCAL_SOURCE_DIR", "LOCAL_DESTINATION_DIR", "PARTITION_IMAGES", "LAYERS_PER_IMAGE",
             "LAYER_BYTES", "TEST_FAIL_TAG_SUFFIX",
         ):
@@ -190,6 +193,41 @@ class ContainerServiceTests(unittest.TestCase):
             for manifest in entry.get("manifest_paths", []):
                 self.assertTrue(Path(manifest).is_relative_to(self.root / "build"))
         return entries
+
+    def test_hf_download_previews_files_before_download(self) -> None:
+        source = self.root / "build/hf/model"
+        entries = self.run_make("pull-hf2local", "HF_REPO=owner/model")
+        downloads = [entry["args"] for entry in entries if entry["tool"] == "hf"]
+        self.assertEqual(downloads, [
+            ["download", "owner/model", "--local-dir", str(source), "--dry-run"],
+            ["download", "owner/model", "--local-dir", str(source)],
+        ])
+        self.assertTrue((source / "weights.bin").exists())
+
+    def test_hf_download_stops_when_preview_fails(self) -> None:
+        self.environment["TEST_HF_DRY_RUN_FAIL"] = "1"
+        entries = self.run_make("pull-hf2local", "HF_REPO=owner/model", success=False)
+        downloads = [entry["args"] for entry in entries if entry["tool"] == "hf"]
+        self.assertEqual(len(downloads), 1)
+        self.assertIn("--dry-run", downloads[0])
+        self.assertFalse((self.root / "build/hf/model/weights.bin").exists())
+
+    def test_hf_preview_only_does_not_download_or_build(self) -> None:
+        source = self.root / "build/hf/model"
+        entries = self.run_make("pull-hf2local", "HF_REPO=owner/model", "HF_DRY_RUN=true")
+        downloads = [entry["args"] for entry in entries if entry["tool"] == "hf"]
+        self.assertEqual(downloads, [
+            ["download", "owner/model", "--local-dir", str(source), "--dry-run"],
+        ])
+        self.assertFalse((source / "weights.bin").exists())
+        self.assertFalse(any(entry["tool"] == "docker" for entry in entries))
+
+    def test_hf_download_rejects_invalid_preview_option(self) -> None:
+        entries = self.run_make(
+            "pull-hf2local", "HF_REPO=owner/model", "HF_DRY_RUN=invalid", success=False,
+        )
+        self.assertIn("HF_DRY_RUN must be true or false", self.last_output)
+        self.assertFalse(any(entry["tool"] == "hf" for entry in entries))
 
     def test_gdrive_download_disk_checks_deduplicate_mounts(self) -> None:
         for tool in ("stat", "df"):

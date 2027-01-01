@@ -20,6 +20,7 @@ Use Bash, Make, Python 3.10+, and Docker.
 Install `huggingface_hub` (the `hf` CLI) for Hugging Face downloads, `gdown` for
 Google Drive, and Skopeo for external image mirroring. Triton builds also require
 Git, access to NGC, and sufficient disk space.
+The installed `hf` CLI must support `hf download --dry-run`.
 Model-image commands also use `flock` (provided by util-linux on Linux) to protect
 reusable build workspaces.
 
@@ -60,6 +61,7 @@ Run commands from the repository root. Image names below use your configured
 
 ```bash
 make pull-hf2local HF_REPO=google-bert/bert-base-uncased
+make pull-hf2local HF_REPO=google-bert/bert-base-uncased HF_DRY_RUN=true
 make build-hf-image HF_REPO=google-bert/bert-base-uncased
 make push-hf2hub HF_REPO=google-bert/bert-base-uncased
 make pull-gdrive2local GDRIVE_FILE_ID=your-file-id GDRIVE_IS_FOLDER=true
@@ -79,6 +81,12 @@ Use `make help` for the root targets. Service Makefiles can also be
 called directly with `make -C container-services/<service> <target>`.
 `pull-hf2local`, `build-hf-image`, and `push-hf2hub` read `HF_REPO` from `.env`
 when no command-line value is supplied.
+Before downloading, `pull-hf2local` runs `hf download --dry-run` against the
+same local directory to show download sizes and existing-file status. If the
+preview fails, the download does not start. Set `HF_DRY_RUN=true` for a preview
+without downloading model files. The CLI may still create local cache metadata.
+Layer manifests are generated from the downloaded local files at build time,
+not from the preview's rounded or missing sizes.
 
 ## Model Images
 
