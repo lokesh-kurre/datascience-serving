@@ -732,21 +732,16 @@ class ContainerServiceTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 entries = [json.loads(line) for line in self.log.read_text().splitlines()]
-                expected_tools = ["df", "sudo"]
-                if path.name == "push-hf-models-to-dockerhub.yml":
-                    expected_tools.append("sudo")
-                expected_tools.extend(("docker", "df"))
-                self.assertEqual([entry["tool"] for entry in entries], expected_tools)
+                self.assertEqual([entry["tool"] for entry in entries], ["df", "sudo", "sudo", "docker", "df"])
                 self.assertEqual(entries[1]["args"], [
                     "rm", "-rf", "/usr/share/dotnet", "/usr/local/lib/android",
                     "/opt/ghc", "/opt/hostedtoolcache/CodeQL",
-                    *(
-                        ["/usr/lib/jvm", "/usr/local/share/powershell", "/usr/local/share/boost"]
-                        if path.name == "push-hf-models-to-dockerhub.yml" else []
-                    ),
+                    "/usr/lib/jvm", "/usr/local/share/powershell", "/usr/local/share/boost",
+                    "/usr/share/swift", "/usr/local/.ghcup",
+                    "/opt/hostedtoolcache/copilot-cli", "/opt/hostedtoolcache/Ruby",
+                    "/opt/hostedtoolcache/PyPy", "/opt/hostedtoolcache/go",
                 ])
-                if path.name == "push-hf-models-to-dockerhub.yml":
-                    self.assertEqual(entries[2]["args"], ["apt-get", "clean"])
+                self.assertEqual(entries[2]["args"], ["apt-get", "clean"])
                 docker_entry = entries[-2]
                 self.assertEqual(docker_entry["args"], ["system", "prune", "--all", "--force"])
 
