@@ -77,13 +77,13 @@ class PrepareLayersTests(unittest.TestCase):
                 prepare_layers(model, root / "invalid")
             self.assertFalse((root / "invalid").exists())
 
-    def test_six_gb_limit_groups_files_and_rejects_oversized_shards(self) -> None:
+    def test_ten_gb_limit_groups_files_and_rejects_oversized_shards(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             model = root / "model"
             model.mkdir()
             shard = model / "weights.bin"
-            limit = 6_000_000_000
+            limit = 10_000_000_000
             with shard.open("wb") as stream:
                 stream.truncate(limit)
             (model / "config.json").write_bytes(b"{}")
@@ -93,7 +93,7 @@ class PrepareLayersTests(unittest.TestCase):
             self.assertTrue(os.path.samefile(shard, root / "valid/layers/0000/weights.bin"))
             with shard.open("r+b") as stream:
                 stream.truncate(limit + 1)
-            with self.assertRaisesRegex(ValueError, "exceeding.*6000000000-byte layer limit"):
+            with self.assertRaisesRegex(ValueError, "exceeding.*10000000000-byte layer limit"):
                 prepare_layers(model, root / "invalid", layer_bytes=limit)
             self.assertFalse((root / "invalid").exists())
 
