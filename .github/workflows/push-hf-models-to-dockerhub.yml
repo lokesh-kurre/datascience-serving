@@ -23,7 +23,8 @@ jobs:
       - name: Free disk space for model files
         run: |
           df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/lib/jvm /usr/local/share/powershell /usr/local/share/boost
+          sudo apt-get clean
           docker system prune --all --force
           df -h
 
@@ -44,7 +45,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
           PARTITION_IMAGES: "false"
-          LAYER_BYTES: "20000000000"
+          LAYER_BYTES: "5000000000"
         run: |
           echo "Disk capacity before downloading the Hugging Face model"
           df -h
