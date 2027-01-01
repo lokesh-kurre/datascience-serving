@@ -435,6 +435,31 @@ class ContainerServiceTests(unittest.TestCase):
                     self.assertGreater(index, 0)
                     self.assertIn("df -h", lines[index - 1])
 
+    def test_hf_workflow_frees_disk_before_installing_and_downloading(self) -> None:
+        workflow = (REPOSITORY / ".github/workflows/push-hf-models-to-dockerhub.yml").read_text()
+        cleanup = "      - name: Free disk space for model files\n        run: |\n"
+        self.assertLess(workflow.index(cleanup), workflow.index("      - name: Set up Python"))
+        self.assertLess(workflow.index(cleanup), workflow.index("          make pull-hf2local"))
+        commands = workflow.split(cleanup, 1)[1].split("\n      - name:", 1)[0]
+        commands = "\n".join(line.removeprefix("          ") for line in commands.splitlines())
+        for tool in ("sudo", "df"):
+            script = self.root / "bin" / tool
+            script.write_text(TOOL_STUB)
+            script.chmod(0o755)
+        self.log.write_text("")
+        result = subprocess.run(
+            ["bash", "-e", "-c", commands], env=dict(self.environment, TMPDIR=str(self.root)),
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entries = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual([entry["tool"] for entry in entries], ["df", "sudo", "docker", "df"])
+        self.assertEqual(entries[1]["args"], [
+            "rm", "-rf", "/usr/share/dotnet", "/usr/local/lib/android",
+            "/opt/ghc", "/opt/hostedtoolcache/CodeQL",
+        ])
+        self.assertEqual(entries[2]["args"], ["system", "prune", "--all", "--force"])
+
     def test_workspace_refresh_preserves_sources_and_rejects_unowned_paths(self) -> None:
         source = self.root / "offline"
         source.mkdir()
