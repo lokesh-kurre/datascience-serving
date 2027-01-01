@@ -20,10 +20,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Optional image partitioning with sequenced tags (`.00`, `.01`, ...), configurable
   layers per image, and independent pushing of each part.
 - Opt-in local source/staging cleanup after successful image export. Workflows
-  enable cleanup and disable partitioning; failed builds retain their inputs.
+  enable cleanup; the HF workflow enables configurable image partitioning.
 
 ### Changed
 
+- `push-hf2hub` defaults to partitioning with two layers per image. Pushed
+  partitions are removed locally and dangling images pruned immediately, while
+  the tagged Python base stays cached. Step summaries list each generated tag.
 - HF image manifests reference the download directory directly, without
   hard-linked staging; Google Drive and offline builds already do so.
 - HF, Drive, and offline image builds reuse locked, stable workspaces instead of

@@ -168,12 +168,16 @@ def build(args: argparse.Namespace) -> None:
             command("docker", "tag", current_image, image)
             if args.push == "true":
                 command("docker", "push", image)
+                if args.partition:
+                    command("docker", "rmi", image)
+                    command("docker", "image", "prune", "-f")
                 report_build_usage(original, context)
             print(f"Image: {image}\nData directory: {destination}\nModel-data layers: {len(selected)}", flush=True)
             if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
                 with Path(summary).open("a", encoding="utf-8") as stream:
+                    heading = f"Model Image Partition {part:02d}" if args.partition else "Model Image"
                     stream.write(
-                        f"### Model Image\n- Image: `{image}`\n- Data directory: `{destination}`\n"
+                        f"### {heading}\n- Image: `{image}`\n- Data directory: `{destination}`\n"
                         f"- Model-data layers: {len(selected)}\n"
                     )
         sentinel.unlink()

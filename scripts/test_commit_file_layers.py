@@ -1,6 +1,7 @@
 import argparse
 from contextlib import redirect_stdout
 import io
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -124,6 +125,47 @@ class CommitLayerTests(unittest.TestCase):
         self.assertNotIn("--pause=false", commit)
         tag = next(call for call in calls if call[1] == "tag")
         self.assertEqual(tag[2], "sha256:" + "a" * 64)
+
+    def test_partition_cleanup_and_summary(self) -> None:
+        for partition, push in ((True, "true"), (True, "false"), (False, "true")):
+            with self.subTest(partition=partition, push=push):
+                calls = []
+                summary = self.context.parent / "summary.md"
+                summary.write_text("")
+
+                def fake_command(*args: str, capture: bool = False) -> str:
+                    calls.append(args)
+                    return "sha256:" + "a" * 64 if capture else ""
+
+                args = argparse.Namespace(
+                    source_dir=self.original, context_dir=self.context,
+                    destination="/data", image="example/model:tag", push=push,
+                    cleanup=False, partition=partition, layers_per_image=1, gdrive=False,
+                )
+                with patch("commit_file_layers.command", side_effect=fake_command), patch.dict(
+                    os.environ, GITHUB_STEP_SUMMARY=str(summary),
+                ):
+                    build(args)
+                images = (
+                    ["example/model:tag.00", "example/model:tag.01"]
+                    if partition else ["example/model:tag"]
+                )
+                self.assertEqual(
+                    [call[-1] for call in calls if call[:2] == ("docker", "tag")], images,
+                )
+                for image in images:
+                    self.assertIn(f"- Image: `{image}`\n", summary.read_text())
+                if partition and push == "true":
+                    for image in images:
+                        index = calls.index(("docker", "push", image))
+                        self.assertEqual(calls[index + 1], ("docker", "rmi", image))
+                        self.assertEqual(calls[index + 2], ("docker", "image", "prune", "-f"))
+                    first_prune = calls.index(("docker", "image", "prune", "-f"))
+                    creates = [i for i, call in enumerate(calls) if call[:2] == ("docker", "create")]
+                    self.assertLess(first_prune, creates[1])
+                else:
+                    self.assertFalse(any(call[:2] == ("docker", "rmi") for call in calls))
+                    self.assertFalse(any(call[:3] == ("docker", "image", "prune") for call in calls))
 
 
 if __name__ == "__main__":
