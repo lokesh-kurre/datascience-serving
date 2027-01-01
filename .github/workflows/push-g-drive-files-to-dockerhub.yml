@@ -12,6 +12,18 @@ on:
         required: true
         type: boolean
         default: false
+      partition_images:
+        description: "Split large model images into multiple partitioned tags to save runner disk space"
+        type: boolean
+        default: false
+      layer_max_size_gb:
+        description: "Maximum file-data size per layer in decimal GB"
+        type: string
+        default: "10"
+      layers_per_image:
+        description: "Number of layers per partitioned image when partitioning is enabled"
+        type: string
+        default: "2"
 
 jobs:
   build-and-push:
@@ -44,11 +56,15 @@ jobs:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
-          PARTITION_IMAGES: "false"
+          PARTITION_IMAGES: "${{ github.event_name != 'workflow_dispatch' && 'false' || format('{0}', inputs.partition_images) }}"
+          LAYERS_PER_IMAGE: "${{ inputs.layers_per_image || '2' }}"
+          LAYER_BYTES: "${{ inputs.layer_max_size_gb || '10' }}000000000"
         run: |
           echo "Disk capacity before downloading the Google Drive files"
           df -h
           make pull-gdrive2local
+          echo "Disk Usage by Google Drive Files"
+          du -hd1 -- build/gdrive/
           echo "Disk capacity before building and pushing the Google Drive image"
           df -h
           make push-gdrive2hub

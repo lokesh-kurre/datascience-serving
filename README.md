@@ -95,8 +95,10 @@ These settings apply to HF, Google Drive, and offline model-image commands:
 
 `push-hf2hub` defaults to `PARTITION_IMAGES=true` and `LAYERS_PER_IMAGE=2`.
 Environment, `.env`, and command-line settings override these defaults; use
-`PARTITION_IMAGES=false` for a single image. The Hugging Face workflow exposes
-`partition_images` (default `true`) and `layers_per_image` (default `2`) inputs.
+`PARTITION_IMAGES=false` for a single image. The Hugging Face and Google Drive
+workflows expose `partition_images` (default `false`), `layers_per_image`
+(default `2`), and `layer_max_size_gb` (default `10` decimal GB) inputs.
+All parts must be collected for a complete dataset when partitioning is enabled.
 After each partition is pushed, its local tag is removed and dangling images
 are pruned before the next partition starts. The tagged `python:3.10` base stays
 cached. Unpartitioned images and partitions built without pushing stay local.
@@ -215,7 +217,7 @@ Configure the `DOCKERHUB_USERNAME` repository variable and the `DOCKERHUB_TOKEN`
 secret. Use `HF_TOKEN` for gated Hugging Face models and `SOURCE_ACCESS_TOKEN`
 for private registries/NGC. Prefer secrets over manual token inputs, which are
 not automatically masked and may appear in run metadata.
-The Hugging Face publishing workflow uses a 5 GB layer cap and clears unused
+The model publishing workflows default to a 10 GB layer cap and clear unused
 runner software to reduce peak disk usage while packaging large models.
 
 Run `make test` for layer preparation, commit, and service-orchestration tests.

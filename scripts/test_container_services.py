@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -517,11 +518,40 @@ class ContainerServiceTests(unittest.TestCase):
                 docker_entry = entries[-2]
                 self.assertEqual(docker_entry["args"], ["system", "prune", "--all", "--force"])
 
-    def test_hf_workflow_limits_model_layers_to_ten_gb(self) -> None:
+    def test_hf_workflow_defaults_model_layers_to_ten_gb(self) -> None:
         workflow = (REPOSITORY / ".github/workflows/push-hf-models-to-dockerhub.yml").read_text()
+        partition = workflow.split("      partition_images:\n", 1)[1].split("      layer_max_size_gb:", 1)[0]
+        self.assertIn("default: false", partition)
+        block = workflow.split("      layer_max_size_gb:\n", 1)[1].split("      layers_per_image:", 1)[0]
+        self.assertIn('description: "Maximum file-data size per layer in decimal GB"', block)
+        self.assertIn('default: "10"', block)
         step = workflow.split("      - name: Copy Hugging Face Model\n", 1)[1]
         environment = step.split("        run: |", 1)[0]
-        self.assertIn('          LAYER_BYTES: "10000000000"\n', environment)
+        self.assertIn(
+            "PARTITION_IMAGES: \"${{ github.event_name != 'workflow_dispatch' && 'false' || format('{0}', inputs.partition_images) }}\"",
+            environment,
+        )
+        self.assertIn("LAYER_BYTES: \"${{ inputs.layer_max_size_gb || '10' }}000000000\"", environment)
+
+    def test_gdrive_workflow_exposes_partitioning_inputs(self) -> None:
+        workflow = (REPOSITORY / ".github/workflows/push-g-drive-files-to-dockerhub.yml").read_text()
+        inputs, jobs = workflow.split("\njobs:", 1)
+        for name, kind, default in (
+            ("partition_images", "boolean", "false"),
+            ("layer_max_size_gb", "string", '"10"'),
+            ("layers_per_image", "string", '"2"'),
+        ):
+            with self.subTest(input=name):
+                block = re.split(r"\n {6}\S", inputs.split(f"      {name}:\n", 1)[1], maxsplit=1)[0]
+                self.assertIn(f"type: {kind}", block)
+                self.assertIn(f"default: {default}", block)
+        environment = jobs.split("      - name: Copy Google Drive Files\n", 1)[1].split("        run: |", 1)[0]
+        self.assertIn(
+            "PARTITION_IMAGES: \"${{ github.event_name != 'workflow_dispatch' && 'false' || format('{0}', inputs.partition_images) }}\"",
+            environment,
+        )
+        self.assertIn("LAYERS_PER_IMAGE: \"${{ inputs.layers_per_image || '2' }}\"", environment)
+        self.assertIn("LAYER_BYTES: \"${{ inputs.layer_max_size_gb || '10' }}000000000\"", environment)
 
     def test_workspace_refresh_preserves_sources_and_rejects_unowned_paths(self) -> None:
         source = self.root / "offline"

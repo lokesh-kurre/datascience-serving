@@ -14,7 +14,11 @@ on:
       partition_images:
         description: "Split large model images into multiple partitioned tags to save runner disk space"
         type: boolean
-        default: true
+        default: false
+      layer_max_size_gb:
+        description: "Maximum file-data size per layer in decimal GB"
+        type: string
+        default: "10"
       layers_per_image:
         description: "Number of layers per partitioned image when partitioning is enabled"
         type: string
@@ -52,19 +56,15 @@ jobs:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'lokeshkurre' }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CLEANUP_LOCAL_FILES: "true"
-          PARTITION_IMAGES: "${{ github.event_name != 'workflow_dispatch' && 'true' || format('{0}', inputs.partition_images) }}"
+          PARTITION_IMAGES: "${{ github.event_name != 'workflow_dispatch' && 'false' || format('{0}', inputs.partition_images) }}"
           LAYERS_PER_IMAGE: "${{ inputs.layers_per_image || '2' }}"
-          LAYER_BYTES: "10000000000"
+          LAYER_BYTES: "${{ inputs.layer_max_size_gb || '10' }}000000000"
         run: |
           echo "Disk capacity before downloading the Hugging Face model"
           df -h
           make pull-hf2local
-          echo "Disk and model size after the Hugging Face download"
-          df -h
-          du -sh -- "build/hf/${HF_REPO##*/}"
+          echo "Disk Usage by Hugging Face Model"
+          du -hd1 -- build/hf/
           echo "Disk capacity before building and pushing the Hugging Face image"
           df -h
           make push-hf2hub
-          echo "Disk and model size after building and pushing the Hugging Face image"
-          df -h
-          du -sh -- "build/hf/${HF_REPO##*/}"
