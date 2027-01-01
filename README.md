@@ -204,6 +204,8 @@ Configure the `DOCKERHUB_USERNAME` repository variable and the `DOCKERHUB_TOKEN`
 secret. Use `HF_TOKEN` for gated Hugging Face models and `SOURCE_ACCESS_TOKEN`
 for private registries/NGC. Prefer secrets over manual token inputs, which are
 not automatically masked and may appear in run metadata.
+The Hugging Face publishing workflow uses a 5 GB layer cap and clears unused
+runner software to reduce peak disk usage while packaging large models.
 
 Run `make test` for layer preparation, commit, and service-orchestration tests.
 See [CHANGELOG.md](CHANGELOG.md) for changes.
